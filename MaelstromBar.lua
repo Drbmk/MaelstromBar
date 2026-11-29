@@ -1,10 +1,10 @@
 -- MaelstromBar by Petitcorps : Maelstrom Weapon stack bar (Retail style), standalone.
--- Commands: /mw options | move | lock | always | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <name> | setup | log | testerror | debug
+-- Commands: /mw options | move | lock | always | enhance | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <name> | setup | log | testerror | debug
 
 local MAX_STACKS = 5
 local SQ_W, SQ_H, SQ_GAP = 28, 22, 3
 local BUILD = select(4, GetBuildInfo()) or 0
-local REV = 38 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
+local REV = 44 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
 
 -- Localisation : les textes sont ecrits en anglais (cle) ; frFR les traduit.
 local PREFIX = "|cff00aaffMaelstromBar|r : "
@@ -55,6 +55,13 @@ if GetLocale() == "frFR" then
         ["options panel unavailable"] = "panneau d'options indisponible",
         ["/mw color [full] <r> <g> <b>  (values from 0 to 1)"] = "/mw color [full] <r> <g> <b>  (valeurs de 0 à 1)",
         ["always show "] = "affichage permanent ",
+        ["enhancement only "] = "Amélioration uniquement ",
+        ["Only show in Enhancement spec (/mw enhance)"] = "Afficher uniquement en spécialisation Amélioration (/mw enhance)",
+        ["enhancement spec not detectable, the addon stays visible"] = "spécialisation indétectable, l'addon reste visible",
+        ["detected spec: "] = "spécialisation détectée : ",
+        ["Enhancement"] = "Amélioration",
+        ["another spec"] = "une autre spécialisation",
+        ["unknown"] = "inconnue",
         ["position and size reset"] = "position et taille réinitialisées",
         ["test "] = "test ",
         ["aura name = "] = "nom d'aura = ",
@@ -84,6 +91,7 @@ local function T(s) return LOC[s] or s end
 local DEFAULTS = {
     point = "CENTER", relPoint = "CENTER", x = 0, y = -150,
     scale = 1, auraName = nil, alwaysShow = false,
+    enhOnly = false,                      -- afficher uniquement en spé Amélioration
     sqW = SQ_W, sqH = SQ_H, sqGap = SQ_GAP,
     colorNormal = { 0, 0.55, 1 },
     colorFull = { 0.55, 0.95, 1 },
@@ -131,6 +139,64 @@ local function IsMaelstromAura(name, spellId)
         if db and db.auraName and lower == db.auraName:lower() then return true end
     end
     return false
+end
+
+---------------------------------------------------------------- specialisation
+-- Option /mw enhance : n'afficher l'addon que si le personnage est reellement
+-- oriente Amelioration (l'Arme du Maelstrom n'existe que dans cet arbre). Ce
+-- client n'expose pas d'API de specialisation retail : la lecture se fait sur
+-- les arbres de talents (GetTalentTabInfo, API Classic confirmee sur ce
+-- client par ForeverTotems). L'onglet Amelioration est identifie par son nom
+-- localise (ou le nom interne de l'arbre), et la specialisation est
+-- "Amelioration" quand cet arbre porte strictement plus de points que chacun
+-- des deux autres. Lecture impossible => l'addon reste affiche (echec
+-- ouvert) : jamais de barre perdue sur un echec de detection.
+local enhState  -- nil : inconnu ; true : Amelioration ; false : autre specialisation
+local enhDetail -- temoin pour /mw debug : points par arbre (ex. "31/0/0")
+local enhSaidMissing
+local enhLastTry -- limite les tentatives de detection (le sondage tourne a 20 Hz)
+
+local function DetectEnhancement()
+    enhState, enhDetail = nil, nil
+    if type(GetTalentTabInfo) ~= "function" then return end
+    local enhTab, enhPts, pts = nil, 0, {}
+    for tab = 1, 3 do
+        local ok, name, _, spent, fileName = pcall(GetTalentTabInfo, tab)
+        if ok and type(name) == "string" and not (issecretvalue and issecretvalue(spent)) then
+            pts[tab] = type(spent) == "number" and spent or 0
+            local lower = name:lower()
+            local tree = type(fileName) == "string" and fileName:lower() or ""
+            if lower == "enhancement" or lower == "amélioration" or lower == "amelioration"
+                or lower == "verbesserung" or lower == "улучшение"
+                or tree:find("enhance", 1, true) then
+                enhTab, enhPts = tab, pts[tab]
+            end
+        end
+    end
+    if not enhTab then return end
+    enhState = true
+    for tab = 1, 3 do
+        if tab ~= enhTab and pts[tab] >= enhPts then enhState = false end
+    end
+    enhDetail = (pts[1] or "?") .. "/" .. (pts[2] or "?") .. "/" .. (pts[3] or "?")
+end
+
+-- Porte d'entree de l'option : vrai = l'addon s'affiche. Cache la detection
+-- (enhState) ; une lecture impossible ne masque jamais la barre.
+local function EnhAllowed()
+    if not (db and db.enhOnly) then return true end
+    if enhState == nil then
+        local now = GetTime()
+        if not enhLastTry or now - enhLastTry >= 1 then
+            enhLastTry = now
+            DetectEnhancement()
+            if enhState == nil and not enhSaidMissing then
+                enhSaidMissing = true
+                print(PREFIX .. T("enhancement spec not detectable, the addon stays visible"))
+            end
+        end
+    end
+    return enhState ~= false
 end
 
 local function ReadStacks()
@@ -819,7 +885,8 @@ local function RefreshGlow(stacks)
     -- c'est la valeur des StatusBar qui les rend visibles a 5 stacks. En
     -- combat, la valeur vient du pilote natif (moteur du client) : nos
     -- couches y restent vides et le pilote prend le relais visuellement.
-    local want = db.glow and true or false
+    -- Hors Amelioration avec /mw enhance : pas de halo non plus.
+    local want = db.glow and EnhAllowed() and true or false
     if want ~= lastWant or glowDirty then
         lastWant, glowDirty = want, false
         lastGlowScan = GetTime()
@@ -876,6 +943,18 @@ local function Update()
     -- propres remplissages se cachent pour lui laisser la place. Hors combat,
     -- en mode test ou en mode edition, le fonctionnement habituel reprend.
     local nativeActive = nativeLayer and inCombat and not testStacks and not unlocked
+
+    -- Option /mw enhance : hors Amelioration, tout se cache (halos compris :
+    -- RefreshGlow consulte EnhAllowed). Le mode edition reste visible pour
+    -- pouvoir regler l'addon, et une specialisation indetectable ne cache
+    -- jamais rien (echec ouvert).
+    if db.enhOnly and not unlocked and not EnhAllowed() then
+        if nativeHost then nativeHost:SetAlpha(0) end
+        bar:Hide()
+        count:Hide()
+        countDrag:Hide()
+        return
+    end
 
     -- Valeur secrete : aucune comparaison possible (barre toujours visible)
     RefreshGlow(stacks)
@@ -1091,6 +1170,8 @@ local function BuildOptions()
         function() return unlocked end, function(v) SetUnlocked(v) end)
     Check(T("Always show the bar (/mw always)"),
         function() return db.alwaysShow end, function(v) db.alwaysShow = v; Update() end)
+    Check(T("Only show in Enhancement spec (/mw enhance)"),
+        function() return db.enhOnly end, function(v) db.enhOnly = v; enhState = nil; Update() end)
     Check(T("Show the stack count on the bar (/mw count)"),
         function() return db.showCount end, function(v) db.showCount = v; NativeChanged(); Update() end)
 
@@ -1257,6 +1338,10 @@ ev:SetScript("OnEvent", function(self, event, unit, ...)
         for _, e in ipairs({ "ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR" }) do
             pcall(self.RegisterEvent, self, e) -- certains evenements n'existent pas sur tous les clients
         end
+        -- points de talents deplaces (option /mw enhance) : idem, en tolérant
+        for _, e in ipairs({ "PLAYER_TALENT_UPDATE", "CHARACTER_POINTS_CHANGED" }) do
+            pcall(self.RegisterEvent, self, e)
+        end
         self:RegisterEvent("UNIT_AURA")
         self:RegisterEvent("PLAYER_REGEN_DISABLED")
         self:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -1272,6 +1357,10 @@ ev:SetScript("OnEvent", function(self, event, unit, ...)
     elseif event == "UNIT_AURA" then
         if unit == "player" then Update() end
     else
+        if event == "PLAYER_TALENT_UPDATE" or event == "CHARACTER_POINTS_CHANGED" then
+            -- points deplaces : la specialisation sera relue a la prochaine maj
+            enhState = nil
+        end
         if event == "PLAYER_REGEN_ENABLED" then
             -- couleurs, compteur ou halos changes en combat : reconstruire
             if nativeDirty then
@@ -1403,6 +1492,10 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
             end
         end
         print("API: " .. ((C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) and "C_UnitAuras" or "UnitBuff") .. ", build " .. tostring(BUILD) .. ", buffs: " .. n)
+        DetectEnhancement()
+        print("spec: " .. (enhState == true and "Enhancement" or enhState == false and "other" or "unknown")
+            .. (enhDetail and (" (" .. enhDetail .. ")") or "")
+            .. ", GetTalentTabInfo: " .. (type(GetTalentTabInfo) == "function" and "yes" or "no"))
     elseif cmd == "glow" then
         db.glow = not db.glow
         glowDirty = true
@@ -1468,6 +1561,18 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
         db.alwaysShow = not db.alwaysShow
         Update()
         print(PREFIX .. T("always show ") .. (db.alwaysShow and T("on") or T("off")))
+    elseif cmd == "enhance" or cmd == "amelioration" then
+        -- /mw enhance : n'afficher l'addon qu'en spécialisation Amélioration
+        db.enhOnly = not db.enhOnly
+        enhState = nil
+        Update()
+        print(PREFIX .. T("enhancement only ") .. (db.enhOnly and T("on") or T("off")))
+        if db.enhOnly then
+            DetectEnhancement()
+            print(PREFIX .. T("detected spec: ")
+                .. (enhState == true and T("Enhancement") or enhState == false and T("another spec") or T("unknown"))
+                .. (enhDetail and (" (" .. enhDetail .. ")") or ""))
+        end
     elseif cmd == "count" or cmd == "compteur" then
         -- /mw count : compteur de stacks. Variantes de position :
         -- /mw count pos above|center|below, /mw count offset <x> <y>
@@ -1542,6 +1647,6 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
         Update()
     else
         print(PREFIX .. "v" .. (AddonVersion() or "?") .. " rev" .. REV
-            .. " : /mw options | move | lock | always | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <buff name> | setup | log | testerror | debug")
+            .. " : /mw options | move | lock | always | enhance | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <buff name> | setup | log | testerror | debug")
     end
 end
