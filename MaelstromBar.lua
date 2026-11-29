@@ -4,7 +4,7 @@
 local MAX_STACKS = 5
 local SQ_W, SQ_H, SQ_GAP = 28, 22, 3
 local BUILD = select(4, GetBuildInfo()) or 0
-local REV = 44 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
+local REV = 45 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
 
 -- Localisation : les textes sont ecrits en anglais (cle) ; frFR les traduit.
 local PREFIX = "|cff00aaffMaelstromBar|r : "
@@ -143,42 +143,131 @@ end
 
 ---------------------------------------------------------------- specialisation
 -- Option /mw enhance : n'afficher l'addon que si le personnage est reellement
--- oriente Amelioration (l'Arme du Maelstrom n'existe que dans cet arbre). Ce
--- client n'expose pas d'API de specialisation retail : la lecture se fait sur
--- les arbres de talents (GetTalentTabInfo, API Classic confirmee sur ce
--- client par ForeverTotems). L'onglet Amelioration est identifie par son nom
--- localise (ou le nom interne de l'arbre), et la specialisation est
--- "Amelioration" quand cet arbre porte strictement plus de points que chacun
--- des deux autres. Lecture impossible => l'addon reste affiche (echec
--- ouvert) : jamais de barre perdue sur un echec de detection.
+-- oriente Amelioration (l'Arme du Maelstrom n'existe que dans cet arbre).
+-- Ce client etant Classic par le contenu et moderne par le moteur, la
+-- specialisation est cherchee en cascade sur trois voies, chacune toleree
+-- (pcall) et echec ouvert : lecture impossible => addon affiche, jamais de
+-- barre perdue.
+--   1. API retail de specialisation : GetSpecialization + GetSpecializationInfo
+--      (id de spé 263 = Amélioration chaman, sans ambiguïté).
+--   2. Arbres de talents : GetTalentTabInfo — l'onglet Amelioration porte
+--      strictement plus de points que chacun des deux autres. API probablement
+--      absente de ce client (ForeverTotems, qui verifie chaque globale contre
+--      le client, ne l'utilise pas).
+--   3. Talent Arme du Maelstrom (GetNumTalentTabs + GetTalentInfo, confirmes
+--      sur ce client) : ce talent n'appartient qu'a l'arbre Amelioration — le
+--      trouver avec des points prouve la spé. Preuve positive seulement :
+--      son absence ne cache rien.
 local enhState  -- nil : inconnu ; true : Amelioration ; false : autre specialisation
-local enhDetail -- temoin pour /mw debug : points par arbre (ex. "31/0/0")
+local enhDetail -- temoin pour /mw debug : voie utilisee + points (ex. "31/0/0")
 local enhSaidMissing
 local enhLastTry -- limite les tentatives de detection (le sondage tourne a 20 Hz)
 
+local SPEC_NAMES = {
+    ["enhancement"] = true, ["amélioration"] = true, ["amelioration"] = true,
+    ["verbesserung"] = true, ["улучшение"] = true,
+}
+local ENH_SPEC_ID = 263 -- id retail de la spécialisation Amélioration (chaman)
+
+local function IsEnhName(name)
+    if type(name) ~= "string" then return false end
+    local lower = name:lower()
+    if SPEC_NAMES[lower] then return true end
+    return lower:find("enhance", 1, true) ~= nil
+end
+
 local function DetectEnhancement()
     enhState, enhDetail = nil, nil
-    if type(GetTalentTabInfo) ~= "function" then return end
-    local enhTab, enhPts, pts = nil, 0, {}
-    for tab = 1, 3 do
-        local ok, name, _, spent, fileName = pcall(GetTalentTabInfo, tab)
-        if ok and type(name) == "string" and not (issecretvalue and issecretvalue(spent)) then
-            pts[tab] = type(spent) == "number" and spent or 0
-            local lower = name:lower()
-            local tree = type(fileName) == "string" and fileName:lower() or ""
-            if lower == "enhancement" or lower == "amélioration" or lower == "amelioration"
-                or lower == "verbesserung" or lower == "улучшение"
-                or tree:find("enhance", 1, true) then
-                enhTab, enhPts = tab, pts[tab]
+
+    -- voie 1 : API retail de specialisation. La position de l'id de spé varie
+    -- selon les clients : seul le nom (1er retour, correspondance exacte — une
+    -- description contenant "enhance" ne doit pas decocher) decide, et l'id
+    -- retail 263 est cherche parmi les retours numeriques.
+    local getSpec = GetSpecialization
+        or (C_SpecializationInfo and C_SpecializationInfo.GetSpecialization)
+    if type(getSpec) == "function" then
+        local ok, spec = pcall(getSpec)
+        if ok and spec ~= nil and not (issecretvalue and issecretvalue(spec)) then
+            if type(GetSpecializationInfo) == "function" then
+                local okI, name, r2, r3, r4, r5, r6 = pcall(GetSpecializationInfo, spec)
+                if okI and not (issecretvalue and issecretvalue(name)) then
+                    if type(name) == "string" then
+                        if SPEC_NAMES[name:lower()] then
+                            enhState = true
+                            enhDetail = "spec " .. tostring(spec) .. " (" .. name .. ")"
+                            return
+                        end
+                        -- nom lisible d'une autre spécialisation
+                        enhState = false
+                        enhDetail = "spec " .. tostring(spec) .. " (" .. name .. ")"
+                        return
+                    end
+                end
+                if not (issecretvalue and (issecretvalue(r2) or issecretvalue(r3)
+                    or issecretvalue(r4) or issecretvalue(r5) or issecretvalue(r6))) then
+                    for _, v in ipairs({ r2, r3, r4, r5, r6 }) do
+                        if v == ENH_SPEC_ID then
+                            enhState = true
+                            enhDetail = "spec id " .. v
+                            return
+                        end
+                    end
+                end
+            end
+            if type(spec) == "number" then
+                -- index seul : sur un chaman, l'ordre retail est Élémentaire,
+                -- Amélioration, Restauration — l'index 2 désigne l'Amélioration
+                enhState = (spec == 2)
+                enhDetail = "spec index " .. spec
+                return
             end
         end
     end
-    if not enhTab then return end
-    enhState = true
-    for tab = 1, 3 do
-        if tab ~= enhTab and pts[tab] >= enhPts then enhState = false end
+
+    -- voie 2 : arbres de talents (GetTalentTabInfo)
+    if type(GetTalentTabInfo) == "function" then
+        local enhTab, enhPts, pts = nil, 0, {}
+        for tab = 1, 3 do
+            local ok, name, _, spent, fileName = pcall(GetTalentTabInfo, tab)
+            if ok and type(name) == "string" and not (issecretvalue and issecretvalue(spent)) then
+                pts[tab] = type(spent) == "number" and spent or 0
+                if IsEnhName(name) or (type(fileName) == "string" and fileName:lower():find("enhance", 1, true)) then
+                    enhTab, enhPts = tab, pts[tab]
+                end
+            end
+        end
+        if enhTab then
+            enhState = true
+            for tab = 1, 3 do
+                if tab ~= enhTab and pts[tab] >= enhPts then enhState = false end
+            end
+            enhDetail = (pts[1] or "?") .. "/" .. (pts[2] or "?") .. "/" .. (pts[3] or "?")
+            if enhState ~= nil then return end
+        end
     end
-    enhDetail = (pts[1] or "?") .. "/" .. (pts[2] or "?") .. "/" .. (pts[3] or "?")
+
+    -- voie 3 : le talent Arme du Maelstrom (API confirmée sur ce client)
+    if type(GetNumTalentTabs) == "function" and type(GetTalentInfo) == "function" then
+        local okT, tabs = pcall(GetNumTalentTabs)
+        if okT and type(tabs) == "number" then
+            for tab = 1, tabs do
+                local okC, count = pcall(GetNumTalents, tab)
+                if okC and type(count) == "number" then
+                    for i = 1, count do
+                        -- GetTalentInfo : nom, icone, palier, colonne, rang
+                        local okI, name, _, _, _, rank = pcall(GetTalentInfo, tab, i)
+                        if okI and type(name) == "string" and NAMES[name:lower()]
+                            and not (issecretvalue and issecretvalue(rank))
+                            and type(rank) == "number" and rank > 0 then
+                            enhState = true
+                            enhDetail = "talent Arme du Maelstrom (rang " .. rank .. ")"
+                            return
+                        end
+                    end
+                end
+            end
+        end
+    end
 end
 
 -- Porte d'entree de l'option : vrai = l'addon s'affiche. Cache la detection
@@ -1494,8 +1583,30 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
         print("API: " .. ((C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) and "C_UnitAuras" or "UnitBuff") .. ", build " .. tostring(BUILD) .. ", buffs: " .. n)
         DetectEnhancement()
         print("spec: " .. (enhState == true and "Enhancement" or enhState == false and "other" or "unknown")
-            .. (enhDetail and (" (" .. enhDetail .. ")") or "")
-            .. ", GetTalentTabInfo: " .. (type(GetTalentTabInfo) == "function" and "yes" or "no"))
+            .. (enhDetail and (" (" .. enhDetail .. ")") or ""))
+        print("spec APIs: GetSpecialization=" .. type(GetSpecialization)
+            .. ", GetSpecializationInfo=" .. type(GetSpecializationInfo)
+            .. ", GetTalentTabInfo=" .. type(GetTalentTabInfo)
+            .. ", GetNumTalentTabs=" .. type(GetNumTalentTabs)
+            .. ", GetTalentInfo=" .. type(GetTalentInfo)
+            .. ", GetActiveTalentGroup=" .. type(GetActiveTalentGroup))
+        if type(GetSpecialization) == "function" then
+            local ok, spec = pcall(GetSpecialization)
+            local line = "  GetSpecialization() : ok=" .. tostring(ok) .. " spec=" .. tostring(spec)
+            if ok and type(GetSpecializationInfo) == "function" then
+                local okI, name = pcall(GetSpecializationInfo, spec)
+                line = line .. " GetSpecializationInfo(" .. tostring(spec) .. ") ok=" .. tostring(okI)
+                    .. " nom=" .. tostring(name)
+            end
+            print(line)
+        end
+        if type(GetTalentTabInfo) == "function" then
+            for tab = 1, 3 do
+                local ok, name, _, spent, fileName = pcall(GetTalentTabInfo, tab)
+                print("  arbre " .. tab .. " : ok=" .. tostring(ok) .. " nom=" .. tostring(name)
+                    .. " points=" .. tostring(spent) .. " fichier=" .. tostring(fileName))
+            end
+        end
     elseif cmd == "glow" then
         db.glow = not db.glow
         glowDirty = true
@@ -1565,7 +1676,6 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
         -- /mw enhance : n'afficher l'addon qu'en spécialisation Amélioration
         db.enhOnly = not db.enhOnly
         enhState = nil
-        Update()
         print(PREFIX .. T("enhancement only ") .. (db.enhOnly and T("on") or T("off")))
         if db.enhOnly then
             DetectEnhancement()
@@ -1573,6 +1683,7 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
                 .. (enhState == true and T("Enhancement") or enhState == false and T("another spec") or T("unknown"))
                 .. (enhDetail and (" (" .. enhDetail .. ")") or ""))
         end
+        Update()
     elseif cmd == "count" or cmd == "compteur" then
         -- /mw count : compteur de stacks. Variantes de position :
         -- /mw count pos above|center|below, /mw count offset <x> <y>
