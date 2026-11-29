@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.0
+
+- New: **Enhancement-only display** — `/mw enhance`, or "Only show in Enhancement spec" in the options panel. On non-Enhancement Shamans the whole addon goes quiet: bar, stack count and action-bar glow all hide, and everything comes back the moment the specialization does. Off by default, so nothing changes for existing users. The spec is read through a chain of fallbacks (the client's specialization API, then the talent trees, then the Maelstrom Weapon talent itself — APIs verified on the Forever client), and detection is fail-open: if the spec cannot be read, the addon stays visible rather than hiding on a guess. `/mw debug` reports which way the spec was detected.
+
 ## 1.5.2
 
 - Fixed a slow performance degradation reported after 1.5.1: tiny FPS losses when entering and leaving combat, appearing after 15-20 minutes of play and growing over time. Cause: the engine-driven glow pilots (one aura container with three slots per highlighted button) were torn down and rebuilt on every routine glow rescan — and a rescan runs at most once per second out of combat, because the client fires an action-bar event on every spell cast. Frames and their engine-side aura slots are never destroyed in this client, so each rebuild leaked a full set of containers; the engine re-evaluates every registered slot when combat starts and ends, which made those transitions progressively more expensive. The pilots are now reused across rescans and only rebuilt when the glow color actually changes (the only setting they bake in); rebuilding the main combat layer (colors, size, count) no longer discards them either.

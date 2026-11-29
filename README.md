@@ -16,6 +16,7 @@ Default look: blue squares for 1 to 4 stacks, light cyan at 5 stacks, and a brig
 - **Works in combat with zero configuration**: the stacks are displayed by the game engine itself (see below) — no setup, no other addon, nothing to tick in the game's options.
 - Real-time refresh out of combat: aura events are backed by a fast polling loop (~20 readings per second), even when the client throttles aura events.
 - Shown with at least 1 stack or in combat, or always (option).
+- Optional **Enhancement-only display** (`/mw enhance`): on non-Enhancement Shamans, the bar, the count and the glow all hide until the specialization comes back. Off by default; if the spec cannot be read, the addon stays visible.
 - Movable through the interface **Edit Mode** if your client has one, otherwise with `/mw move`.
 - Fully resizable: **square width, height and spacing** (options panel or `/mw size`), on top of the global **scale**.
 - Configurable **background color**, and an optional **stack count** displayed above the bar — its position is adjustable: above, centered or below (`/mw count pos`), fine-tuned with an offset, or simply **dragged with the mouse in Edit Mode**.
@@ -56,6 +57,7 @@ The stack count is positioned with `/mw count pos above|center|below` and `/mw c
 | `/mw options` | Open the options panel |
 | `/mw move` / `/mw lock` | Unlock / lock the bar (and the stack count) so you can move them |
 | `/mw always` | Always show the bar, on/off |
+| `/mw enhance` | Show the addon only in the Enhancement spec, on/off |
 | `/mw color R G B` | Color of stacks 1 to 4 (values from 0 to 1) |
 | `/mw color full R G B` | Color at 5 stacks |
 | `/mw color bg R G B` | Background color of the bar |
@@ -82,7 +84,7 @@ The stack count is positioned with `/mw count pos above|center|below` and `/mw c
 - **The bar stays empty in combat:** the combat display is built out of combat. If the addon was loaded during a fight, it becomes ready at the end of that fight. Type `/mw setup` to see the status; `/mw native retry` forces a rebuild out of combat.
 - **The bar stays empty out of combat too:** with stacks active, type `/mw debug` and check that the buff shows up. If it has another name, use `/mw aura "exact name"`.
 - **No glow:** make sure the spell is on an action bar, then try `/mw test 5`. A button bound to a macro works too (`#showtooltip` macros, `/cast`, `/use`, `/castsequence`). Buttons outside the known bars (Controller UI, other addons) are found by a global scan; type `/mw glowscan` to see what is detected. For anything still missed, use `/mw glowframe FrameName` (find the name with `/fstack`). A glow that appears while you are already in combat gets its combat driver at the end of that fight.
-- **The addon does not show up:** wrong folder, or "Load out of date AddOns" is not ticked.
+- **The addon does not show up:** wrong folder, or "Load out of date AddOns" is not ticked. If `/mw enhance` is on, the addon only shows in the Enhancement specialization — on any other spec the bar, the count and the glow hide. The setting is shared account-wide; type `/mw enhance` again to turn it off.
 
 ## License
 
