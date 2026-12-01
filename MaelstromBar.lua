@@ -4,7 +4,7 @@
 local MAX_STACKS = 5
 local SQ_W, SQ_H, SQ_GAP = 28, 22, 3
 local BUILD = select(4, GetBuildInfo()) or 0
-local REV = 47 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
+local REV = 48 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
 
 -- Localisation : les textes sont ecrits en anglais (cle) ; frFR les traduit.
 local PREFIX = "|cff00aaffMaelstromBar|r : "
@@ -163,6 +163,8 @@ end
 local enhState  -- nil : inconnu ; true : Amelioration ; false : autre specialisation
 local enhDetail -- temoin pour /mw debug : voie utilisee (ex. "spec 2 (Amélioration)")
 local enhLastTry -- limite les tentatives de detection (le sondage tourne a 20 Hz)
+local mwPresent -- Arme du Maelstrom active au dernier etat LISIBLE (garde en combat :
+-- les lectures sont secretes en combat, on garde le dernier etat connu)
 
 local SPEC_ENH = { -- noms localises de la spécialisation Amélioration
     ["enhancement"] = true, ["amélioration"] = true, ["amelioration"] = true,
@@ -245,6 +247,45 @@ local function DetectEnhancement()
                     LearnSpecIndex(specIndex)
                     return
                 end
+            end
+        end
+    end
+
+    -- voie 1bis : ce client n'expose pas les globales mais range les API de
+    -- specialisation dans C_SpecializationInfo. Meme logique que la voie 1 :
+    -- la position des retours varie, seules les valeurs RECONNUES decident
+    -- (nom exact d'une spé, ou id 263) — tout le reste n'est pas une preuve.
+    if specIndex and C_SpecializationInfo
+        and type(C_SpecializationInfo.GetSpecializationInfo) == "function" then
+        local okI, r1, r2, r3, r4, r5, r6, r7, r8 =
+            pcall(C_SpecializationInfo.GetSpecializationInfo, specIndex)
+        if okI then
+            local values = { r1, r2, r3, r4, r5, r6, r7, r8 }
+            local anySecret = false
+            for _, v in ipairs(values) do
+                if issecretvalue and issecretvalue(v) then anySecret = true; break end
+            end
+            if not anySecret then
+                local enhName, otherName, enhID = nil, nil, nil
+                for _, v in ipairs(values) do
+                    if type(v) == "string" then
+                        local lower = v:lower()
+                        if SPEC_ENH[lower] then enhName = v
+                        elseif SPEC_OTHER[lower] then otherName = v end
+                    elseif v == ENH_SPEC_ID then enhID = true end
+                end
+                if enhName or enhID then
+                    enhState = true
+                    enhDetail = "C_SpecializationInfo ("
+                        .. (enhName or ("spec id " .. ENH_SPEC_ID)) .. ")"
+                    LearnSpecIndex(specIndex)
+                    return
+                elseif otherName then
+                    enhState = false
+                    enhDetail = "C_SpecializationInfo (" .. otherName .. ")"
+                    return
+                end
+                -- rien de reconnu : aucune decision, on continue
             end
         end
     end
@@ -1018,8 +1059,9 @@ local function RefreshGlow(stacks)
     -- c'est la valeur des StatusBar qui les rend visibles a 5 stacks. En
     -- combat, la valeur vient du pilote natif (moteur du client) : nos
     -- couches y restent vides et le pilote prend le relais visuellement.
-    -- Hors Amelioration avec /mw enhance : pas de halo non plus.
-    local want = db.glow and EnhAllowed() and true or false
+    -- Hors Amelioration avec /mw enhance : pas de halo non plus — sauf si
+    -- l'Arme du Maelstrom est active (mode Amelioration de facto).
+    local want = db.glow and (mwPresent or EnhAllowed()) and true or false
     if want ~= lastWant or glowDirty then
         lastWant, glowDirty = want, false
         lastGlowScan = GetTime()
@@ -1077,6 +1119,14 @@ local function Update()
     -- en mode test ou en mode edition, le fonctionnement habituel reprend.
     local nativeActive = nativeLayer and inCombat and not testStacks and not unlocked
 
+    -- Etat lisible de l'Arme du Maelstrom : garde en combat (lectures secretes,
+    -- on garde le dernier etat connu). Utilise par la porte de l'option /mw
+    -- enhance : un personnage qui a le buff EST en mode Amelioration, quoi que
+    -- dise l'index du moteur (hybrides a points dominants ailleurs).
+    if not secret and type(stacks) == "number" then
+        mwPresent = stacks > 0
+    end
+
     -- Calibration de l'index de spécialisation : pendant que l'Arme du
     -- Maelstrom est active et lisible (hors combat), l'index courant est
     -- celui de l'Amélioration pour ce personnage — c'est lui qui permettra
@@ -1087,10 +1137,10 @@ local function Update()
     end
 
     -- Option /mw enhance : hors Amelioration, tout se cache (halos compris :
-    -- RefreshGlow consulte EnhAllowed). Le mode edition reste visible pour
-    -- pouvoir regler l'addon, et une specialisation non prouvee ne cache
-    -- jamais rien (echec ouvert).
-    if db.enhOnly and not unlocked and not EnhAllowed() then
+    -- RefreshGlow consulte EnhAllowed). Le buff actif passe devant tout, le
+    -- mode edition reste visible pour pouvoir regler l'addon, et une
+    -- specialisation non prouvee ne cache jamais rien (echec ouvert).
+    if db.enhOnly and not unlocked and not mwPresent and not EnhAllowed() then
         if nativeHost then nativeHost:SetAlpha(0) end
         bar:Hide()
         count:Hide()
@@ -1660,6 +1710,30 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
                 return table.concat(t, ", ")
             end)
             if okK and keys ~= "" then print("  C_SpecializationInfo : " .. keys) end
+            local idx = GetSpecIndex()
+            if idx and type(C_SpecializationInfo.GetSpecializationInfo) == "function" then
+                local okI, r1, r2, r3, r4, r5, r6 = pcall(C_SpecializationInfo.GetSpecializationInfo, idx)
+                if okI then
+                    local parts = {}
+                    for i, v in ipairs({ r1, r2, r3, r4, r5, r6 }) do
+                        if issecretvalue and issecretvalue(v) then parts[#parts + 1] = "<secret>"
+                        elseif type(v) == "string" and #v > 40 then parts[#parts + 1] = "texte(long)"
+                        else parts[#parts + 1] = tostring(v) .. "(" .. type(v) .. ")" end
+                    end
+                    print("  GetSpecializationInfo(" .. idx .. ") : " .. table.concat(parts, ", "))
+                end
+            end
+            if type(C_SpecializationInfo.GetSpecIDs) == "function" then
+                local okS, a, b, c, d = pcall(C_SpecializationInfo.GetSpecIDs)
+                if okS then print("  GetSpecIDs : " .. tostring(a) .. ", " .. tostring(b) .. ", "
+                    .. tostring(c) .. ", " .. tostring(d)) end
+            end
+            for _, m in ipairs({ "IsInitialized", "IsSpecSelectionEnabled", "GetActiveSpecGroup" }) do
+                if type(C_SpecializationInfo[m]) == "function" then
+                    local okM, v = pcall(C_SpecializationInfo[m])
+                    if okM then print("  " .. m .. " : " .. tostring(v)) end
+                end
+            end
         end
         if type(GetTalentTabInfo) == "function" then
             for tab = 1, 3 do
