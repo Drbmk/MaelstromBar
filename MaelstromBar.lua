@@ -4,7 +4,7 @@
 local MAX_STACKS = 5
 local SQ_W, SQ_H, SQ_GAP = 28, 22, 3
 local BUILD = select(4, GetBuildInfo()) or 0
-local REV = 48 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
+local REV = 49 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
 
 -- Localisation : les textes sont ecrits en anglais (cle) ; frFR les traduit.
 local PREFIX = "|cff00aaffMaelstromBar|r : "
@@ -203,13 +203,29 @@ local function GetSpecIndex()
     return nil
 end
 
+-- Id de spé du moteur pour cet index (ex. 1489), ou nil. Ce client ne donne
+-- pas le nom de la spécialisation (le nom lisible est celui de la classe) :
+-- l'id est le jeton qui distingue les spés entre elles.
+local function GetSpecID(idx)
+    if idx and C_SpecializationInfo
+        and type(C_SpecializationInfo.GetSpecializationInfo) == "function" then
+        local okI, sid = pcall(C_SpecializationInfo.GetSpecializationInfo, idx)
+        if okI and type(sid) == "number" and not (issecretvalue and issecretvalue(sid)) then
+            return sid
+        end
+    end
+    return nil
+end
+
 -- Retenir l'index prouvé Amélioration pour le compte, une seule fois : le
 -- premier constat gagne (respecialisation ulterieure : l'index change et ne
 -- correspond plus, la barre se cache — la direction sûre ; et un Amélioration
--- est toujours sauvé par la preuve du talent, qui passe avant).
+-- est toujours sauvé par la preuve du talent, qui passe avant). L'id de spé
+-- qui va avec est retenu aussi : jeton plus fin que l'index.
 local function LearnSpecIndex(idx)
     if idx and db and db.enhSpecIndex == nil then
         db.enhSpecIndex = idx
+        if db.enhSpecID == nil then db.enhSpecID = GetSpecID(idx) end
         enhState = nil -- redécider avec l'index appris
     end
 end
@@ -341,19 +357,27 @@ local function DetectEnhancement()
         end
     end
 
-    -- index seul : jamais de decision (son sens varie selon les clients et les
-    -- personnages). Seule la comparaison a l'index APPRIS pour le compte —
-    -- observe pendant que l'Arme du Maelstrom etait active — peut cacher la
-    -- barre. Sans apprentissage : inconnu, barre affichee.
-    if specIndex and db then
-        if db.enhSpecIndex == specIndex then
+    -- jetons du moteur (index, id de spé) : jamais de decision seuls — leur
+    -- sens varie selon les clients. Seule la comparaison aux jetons APPRIS
+    -- pour le compte — observes pendant que l'Arme du Maelstrom etait
+    -- active — peut cacher la barre. Sans apprentissage : inconnu, barre
+    -- affichee.
+    if db then
+        local specID = GetSpecID(specIndex)
+        local learnedIdx, learnedID = db.enhSpecIndex, db.enhSpecID
+        local matchIdx = specIndex ~= nil and learnedIdx ~= nil and specIndex == learnedIdx
+        local matchID = specID ~= nil and learnedID ~= nil and specID == learnedID
+        local mismatchIdx = specIndex ~= nil and learnedIdx ~= nil and specIndex ~= learnedIdx
+        local mismatchID = specID ~= nil and learnedID ~= nil and specID ~= learnedID
+        if matchIdx or matchID then
             enhState = true
-            enhDetail = "index appris " .. specIndex
-        elseif db.enhSpecIndex ~= nil then
+            enhDetail = "jeton appris (" .. tostring(specID or specIndex) .. ")"
+        elseif mismatchIdx or mismatchID then
             enhState = false
-            enhDetail = "index " .. specIndex .. " (appris : " .. db.enhSpecIndex .. ")"
-        else
-            enhDetail = "spec index " .. specIndex .. " (non appris)"
+            enhDetail = "jetons " .. tostring(specIndex) .. "/" .. tostring(specID)
+                .. " (appris : " .. tostring(learnedIdx) .. "/" .. tostring(learnedID) .. ")"
+        elseif specIndex ~= nil or specID ~= nil then
+            enhDetail = "spec " .. tostring(specIndex) .. "/" .. tostring(specID) .. " (non appris)"
         end
     end
 end
@@ -1687,7 +1711,8 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
         DetectEnhancement()
         print("spec: " .. (enhState == true and "Enhancement" or enhState == false and "other" or "unknown")
             .. (enhDetail and (" (" .. enhDetail .. ")") or "")
-            .. ", index appris: " .. tostring(db and db.enhSpecIndex))
+            .. ", jetons appris: " .. tostring(db and db.enhSpecIndex)
+            .. "/" .. tostring(db and db.enhSpecID))
         print("spec APIs: GetSpecialization=" .. type(GetSpecialization)
             .. ", C_SpecializationInfo.GetSpecialization="
             .. tostring(C_SpecializationInfo and type(C_SpecializationInfo.GetSpecialization))
@@ -1698,7 +1723,42 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
             .. ", GetActiveTalentGroup=" .. type(GetActiveTalentGroup))
         do
             local idx = GetSpecIndex()
-            if idx then print("  index de spé courant (GetSpecIndex) : " .. idx) end
+            if idx then
+                print("  index de spé courant (GetSpecIndex) : " .. idx
+                    .. ", id de spé : " .. tostring(GetSpecID(idx)))
+            end
+        end
+        if C_SpecializationInfo then
+            -- toutes les spés de la classe : si les sorts de maîtrise de
+            -- l'Amélioration contiennent un sort Maelström, l'id de spé
+            -- Amélioration sera identifiable sans calibration
+            if type(C_SpecializationInfo.GetNumSpecializationsForClassID) == "function" then
+                local _, _, classID = UnitClass("player")
+                if not classID then
+                    -- repli : l'id de classe se deduit de l'id de spé courant
+                    local sid = GetSpecID(GetSpecIndex())
+                    if sid and type(C_SpecializationInfo.GetClassIDFromSpecID) == "function" then
+                        local okc, cid = pcall(C_SpecializationInfo.GetClassIDFromSpecID, sid)
+                        if okc and type(cid) == "number" then classID = cid end
+                    end
+                end
+                local okN, n = pcall(C_SpecializationInfo.GetNumSpecializationsForClassID, classID)
+                if okN and type(n) == "number" and n > 0 then
+                    for i = 1, n do
+                        local sid = GetSpecID(i)
+                        local line = "  spé " .. i .. " : id " .. tostring(sid)
+                        if sid and type(C_SpecializationInfo.GetSpecializationMasterySpells) == "function" then
+                            local okM, m1, m2, m3, m4 =
+                                pcall(C_SpecializationInfo.GetSpecializationMasterySpells, sid)
+                            if okM then
+                                line = line .. ", maîtrises : " .. tostring(m1) .. ", "
+                                    .. tostring(m2) .. ", " .. tostring(m3) .. ", " .. tostring(m4)
+                            end
+                        end
+                        print(line)
+                    end
+                end
+            end
         end
         if C_SpecializationInfo then
             -- contenu de la table : une méthode de plus (un nom, un id de spé)
