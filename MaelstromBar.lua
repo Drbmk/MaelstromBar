@@ -4,7 +4,7 @@
 local MAX_STACKS = 5
 local SQ_W, SQ_H, SQ_GAP = 28, 22, 3
 local BUILD = select(4, GetBuildInfo()) or 0
-local REV = 46 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
+local REV = 47 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
 
 -- Localisation : les textes sont ecrits en anglais (cle) ; frFR les traduit.
 local PREFIX = "|cff00aaffMaelstromBar|r : "
@@ -1639,20 +1639,27 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
             .. (enhDetail and (" (" .. enhDetail .. ")") or "")
             .. ", index appris: " .. tostring(db and db.enhSpecIndex))
         print("spec APIs: GetSpecialization=" .. type(GetSpecialization)
+            .. ", C_SpecializationInfo.GetSpecialization="
+            .. tostring(C_SpecializationInfo and type(C_SpecializationInfo.GetSpecialization))
             .. ", GetSpecializationInfo=" .. type(GetSpecializationInfo)
             .. ", GetTalentTabInfo=" .. type(GetTalentTabInfo)
             .. ", GetNumTalentTabs=" .. type(GetNumTalentTabs)
             .. ", GetTalentInfo=" .. type(GetTalentInfo)
             .. ", GetActiveTalentGroup=" .. type(GetActiveTalentGroup))
-        if type(GetSpecialization) == "function" then
-            local ok, spec = pcall(GetSpecialization)
-            local line = "  GetSpecialization() : ok=" .. tostring(ok) .. " spec=" .. tostring(spec)
-            if ok and type(GetSpecializationInfo) == "function" then
-                local okI, name = pcall(GetSpecializationInfo, spec)
-                line = line .. " GetSpecializationInfo(" .. tostring(spec) .. ") ok=" .. tostring(okI)
-                    .. " nom=" .. tostring(name)
-            end
-            print(line)
+        do
+            local idx = GetSpecIndex()
+            if idx then print("  index de spé courant (GetSpecIndex) : " .. idx) end
+        end
+        if C_SpecializationInfo then
+            -- contenu de la table : une méthode de plus (un nom, un id de spé)
+            -- pourrait permettre une decision certaine sans calibration
+            local okK, keys = pcall(function()
+                local t = {}
+                for k in pairs(C_SpecializationInfo) do t[#t + 1] = tostring(k) end
+                table.sort(t)
+                return table.concat(t, ", ")
+            end)
+            if okK and keys ~= "" then print("  C_SpecializationInfo : " .. keys) end
         end
         if type(GetTalentTabInfo) == "function" then
             for tab = 1, 3 do
