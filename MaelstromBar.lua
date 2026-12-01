@@ -4,7 +4,7 @@
 local MAX_STACKS = 5
 local SQ_W, SQ_H, SQ_GAP = 28, 22, 3
 local BUILD = select(4, GetBuildInfo()) or 0
-local REV = 49 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
+local REV = 50 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
 
 -- Localisation : les textes sont ecrits en anglais (cle) ; frFR les traduit.
 local PREFIX = "|cff00aaffMaelstromBar|r : "
@@ -1729,35 +1729,41 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
             end
         end
         if C_SpecializationInfo then
-            -- toutes les spés de la classe : si les sorts de maîtrise de
-            -- l'Amélioration contiennent un sort Maelström, l'id de spé
-            -- Amélioration sera identifiable sans calibration
-            if type(C_SpecializationInfo.GetNumSpecializationsForClassID) == "function" then
-                local _, _, classID = UnitClass("player")
-                if not classID then
-                    -- repli : l'id de classe se deduit de l'id de spé courant
-                    local sid = GetSpecID(GetSpecIndex())
-                    if sid and type(C_SpecializationInfo.GetClassIDFromSpecID) == "function" then
-                        local okc, cid = pcall(C_SpecializationInfo.GetClassIDFromSpecID, sid)
-                        if okc and type(cid) == "number" then classID = cid end
-                    end
-                end
-                local okN, n = pcall(C_SpecializationInfo.GetNumSpecializationsForClassID, classID)
-                if okN and type(n) == "number" and n > 0 then
-                    for i = 1, n do
-                        local sid = GetSpecID(i)
-                        local line = "  spé " .. i .. " : id " .. tostring(sid)
-                        if sid and type(C_SpecializationInfo.GetSpecializationMasterySpells) == "function" then
-                            local okM, m1, m2, m3, m4 =
-                                pcall(C_SpecializationInfo.GetSpecializationMasterySpells, sid)
-                            if okM then
-                                line = line .. ", maîtrises : " .. tostring(m1) .. ", "
-                                    .. tostring(m2) .. ", " .. tostring(m3) .. ", " .. tostring(m4)
+            -- sondage direct des spés par indice (GetNumSpecializationsForClassID
+            -- n'en a annonce qu'une ici, mais le 6e retour de GetSpecializationInfo
+            -- vaut 4) ; contenu des tables de maîtrises : si celle de l'Amélioration
+            -- contient un sort Maelström, son id sera identifiable sans calibration
+            if type(C_SpecializationInfo.GetSpecializationInfo) == "function" then
+                for i = 1, 4 do
+                    local sid = GetSpecID(i)
+                    if sid then
+                        print("  spé " .. i .. " : id " .. sid)
+                        if type(C_SpecializationInfo.GetSpecializationMasterySpells) == "function" then
+                            local okM, m = pcall(C_SpecializationInfo.GetSpecializationMasterySpells, sid)
+                            if okM and type(m) == "table" then
+                                local parts = {}
+                                for _, v in ipairs(m) do
+                                    if #parts >= 10 then parts[#parts + 1] = "…"; break end
+                                    if issecretvalue and issecretvalue(v) then parts[#parts + 1] = "<secret>"
+                                    else parts[#parts + 1] = tostring(v) end
+                                end
+                                if #parts == 0 then
+                                    for k, v in pairs(m) do
+                                        if #parts >= 10 then parts[#parts + 1] = "…"; break end
+                                        parts[#parts + 1] = tostring(k) .. "=" .. tostring(v)
+                                    end
+                                end
+                                print("    maîtrises : " .. table.concat(parts, ", "))
+                            elseif okM then
+                                print("    maîtrises : " .. tostring(m))
                             end
                         end
-                        print(line)
                     end
                 end
+            end
+            if type(C_SpecializationInfo.GetInspectSpecialization) == "function" then
+                local okG, v = pcall(C_SpecializationInfo.GetInspectSpecialization, "player")
+                if okG then print("  GetInspectSpecialization(player) : " .. tostring(v)) end
             end
         end
         if C_SpecializationInfo then
