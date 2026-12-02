@@ -1,10 +1,10 @@
 -- MaelstromBar by Petitcorps : Maelstrom Weapon stack bar (Retail style), standalone.
--- Commands: /mw options | move | lock | always | enhance | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <name> | setup | log | testerror | debug
+-- Commands: /mw options | move | lock | always | on | off | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <name> | setup | log | testerror | debug
 
 local MAX_STACKS = 5
 local SQ_W, SQ_H, SQ_GAP = 28, 22, 3
 local BUILD = select(4, GetBuildInfo()) or 0
-local REV = 50 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
+local REV = 51 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
 
 -- Localisation : les textes sont ecrits en anglais (cle) ; frFR les traduit.
 local PREFIX = "|cff00aaffMaelstromBar|r : "
@@ -55,13 +55,8 @@ if GetLocale() == "frFR" then
         ["options panel unavailable"] = "panneau d'options indisponible",
         ["/mw color [full] <r> <g> <b>  (values from 0 to 1)"] = "/mw color [full] <r> <g> <b>  (valeurs de 0 à 1)",
         ["always show "] = "affichage permanent ",
-        ["enhancement only "] = "Amélioration uniquement ",
-        ["Only show in Enhancement spec (/mw enhance)"] = "Afficher uniquement en spécialisation Amélioration (/mw enhance)",
-        ["the spec will be pinned as soon as Maelstrom Weapon is active"] = "la spécialisation sera reconnue dès que l'Arme du Maelström sera active",
-        ["detected spec: "] = "spécialisation détectée : ",
-        ["Enhancement"] = "Amélioration",
-        ["another spec"] = "une autre spécialisation",
-        ["unknown"] = "inconnue",
+        ["bar for this character: "] = "barre pour ce personnage : ",
+        ["Show the bar for this character (/mw on / /mw off)"] = "Afficher la barre pour ce personnage (/mw on / /mw off)",
         ["position and size reset"] = "position et taille réinitialisées",
         ["test "] = "test ",
         ["aura name = "] = "nom d'aura = ",
@@ -91,7 +86,6 @@ local function T(s) return LOC[s] or s end
 local DEFAULTS = {
     point = "CENTER", relPoint = "CENTER", x = 0, y = -150,
     scale = 1, auraName = nil, alwaysShow = false,
-    enhOnly = false,                      -- afficher uniquement en spé Amélioration
     sqW = SQ_W, sqH = SQ_H, sqGap = SQ_GAP,
     colorNormal = { 0, 0.55, 1 },
     colorFull = { 0.55, 0.95, 1 },
@@ -141,260 +135,33 @@ local function IsMaelstromAura(name, spellId)
     return false
 end
 
----------------------------------------------------------------- specialisation
--- Option /mw enhance : n'afficher l'addon que si le personnage est reellement
--- oriente Amelioration (l'Arme du Maelstrom n'existe que dans cet arbre).
--- Principes, apres le signalement d'un utilisateur cache a tort en 1.6.0 :
---   - une PREUVE certaine d'Amelioration (nom de spé reconnu, id 263, talent
---     Arme du Maelstrom, onglet Amélioration dominant) affiche la barre ;
---   - une preuve certaine d'autre spé (nom RECONNU d'Élémentaire ou
---     Restauration, onglet Amélioration dominé) la cache ;
---   - tout le reste — index de spé seul, nom dans une langue inconnue,
---     lecture impossible — est INCONNU : la barre reste affichee. L'echec
---     ouvert doit primer sur la moindre conjecture.
--- L'INDEX de spécialisation ne décide jamais seul : son sens varie selon les
--- clients (ordre des spés ? groupe de talents actif ?). Il est APPRIS par
--- calibration et persiste pour le compte (SavedVariables) : le premier index
--- observé pendant que l'Arme du Maelstrom est active — buff lisible hors
--- combat ou talent trouvé — est l'index de l'Amélioration. Les autres index
--- se cachent par comparaison, et tant que rien n'est appris, rien ne se cache.
--- C'est sans danger pour un Amélioration quelle que soit la signification de
--- l'index : la preuve du talent (voie 2) passe AVANT la comparaison.
-local enhState  -- nil : inconnu ; true : Amelioration ; false : autre specialisation
-local enhDetail -- temoin pour /mw debug : voie utilisee (ex. "spec 2 (Amélioration)")
-local enhLastTry -- limite les tentatives de detection (le sondage tourne a 20 Hz)
-local mwPresent -- Arme du Maelstrom active au dernier etat LISIBLE (garde en combat :
--- les lectures sont secretes en combat, on garde le dernier etat connu)
+---------------------------------------------------------------- visibilite par personnage
+-- Option /mw on | /mw off : afficher ou masquer la barre pour CE personnage
+-- (case du panneau d'options). L'etat est garde dans les variables sauvegardees
+-- du compte, cles par nom de personnage : desactive sur un personnage, actif
+-- sur les autres. C'est le remplacement simple de l'option /mw enhance de la
+-- 1.6.0, dont la detection de specialisation pouvait masquer la barre a tort
+-- (index ou nom de spe mal interprete) : cette machinerie est retiree.
+local hiddenKey -- "Nom-Royaume" du personnage courant
+local Update    -- defini plus bas : rafraichit tout l'affichage
 
-local SPEC_ENH = { -- noms localises de la spécialisation Amélioration
-    ["enhancement"] = true, ["amélioration"] = true, ["amelioration"] = true,
-    ["verbesserung"] = true, ["mejora"] = true, ["potenziamento"] = true,
-    ["aperfeiçoamento"] = true, ["улучшение"] = true,
-    ["고양"] = true, ["增强"] = true, ["增強"] = true,
-}
-local SPEC_OTHER = { -- noms localises des autres spécialisations du chaman
-    ["elemental"] = true, ["élémentaire"] = true, ["elementaire"] = true,
-    ["elementar"] = true, ["elementale"] = true, ["стихии"] = true,
-    ["정기"] = true, ["元素"] = true,
-    ["restoration"] = true, ["restauration"] = true, ["wiederherstellung"] = true,
-    ["restauración"] = true, ["restauracion"] = true, ["ripristino"] = true,
-    ["restauração"] = true, ["restauracao"] = true, ["исцеление"] = true,
-    ["복원"] = true, ["恢复"] = true, ["恢復"] = true,
-}
-local ENH_SPEC_ID = 263 -- id retail de la spécialisation Amélioration (chaman)
-
-local function IsEnhName(name)
-    if type(name) ~= "string" then return false end
-    local lower = name:lower()
-    if SPEC_ENH[lower] then return true end
-    return lower:find("enhance", 1, true) ~= nil
+-- Vrai = la barre est masquee pour ce personnage. Les cles oubliees de la
+-- 1.6.0 (enhOnly, jetons appris) sont nettoyees : la barre revient a tous
+-- ceux que l'ancienne option cachait.
+local function BarDisabled()
+    if not (db and hiddenKey) then return false end
+    return db.hiddenChars and db.hiddenChars[hiddenKey] or false
 end
 
--- Index retourne par l'API de spécialisation, ou nil (absente, erreur,
--- valeur secrète). Son sens nous est inconnu : il ne sert qu'à la calibration.
-local function GetSpecIndex()
-    local getSpec = GetSpecialization
-        or (C_SpecializationInfo and C_SpecializationInfo.GetSpecialization)
-    if type(getSpec) ~= "function" then return nil end
-    local ok, spec = pcall(getSpec)
-    if ok and type(spec) == "number" and not (issecretvalue and issecretvalue(spec)) then
-        return spec
+local function SetBarEnabled(state)
+    if not (db and hiddenKey) then return end
+    db.hiddenChars = db.hiddenChars or {}
+    if state then
+        db.hiddenChars[hiddenKey] = nil
+    else
+        db.hiddenChars[hiddenKey] = true
     end
-    return nil
-end
-
--- Id de spé du moteur pour cet index (ex. 1489), ou nil. Ce client ne donne
--- pas le nom de la spécialisation (le nom lisible est celui de la classe) :
--- l'id est le jeton qui distingue les spés entre elles.
-local function GetSpecID(idx)
-    if idx and C_SpecializationInfo
-        and type(C_SpecializationInfo.GetSpecializationInfo) == "function" then
-        local okI, sid = pcall(C_SpecializationInfo.GetSpecializationInfo, idx)
-        if okI and type(sid) == "number" and not (issecretvalue and issecretvalue(sid)) then
-            return sid
-        end
-    end
-    return nil
-end
-
--- Retenir l'index prouvé Amélioration pour le compte, une seule fois : le
--- premier constat gagne (respecialisation ulterieure : l'index change et ne
--- correspond plus, la barre se cache — la direction sûre ; et un Amélioration
--- est toujours sauvé par la preuve du talent, qui passe avant). L'id de spé
--- qui va avec est retenu aussi : jeton plus fin que l'index.
-local function LearnSpecIndex(idx)
-    if idx and db and db.enhSpecIndex == nil then
-        db.enhSpecIndex = idx
-        if db.enhSpecID == nil then db.enhSpecID = GetSpecID(idx) end
-        enhState = nil -- redécider avec l'index appris
-    end
-end
-
-local function DetectEnhancement()
-    enhState, enhDetail = nil, nil
-    local specIndex = GetSpecIndex()
-
-    -- voie 1 : API retail de specialisation. La position de l'id de spé varie
-    -- selon les clients : le nom (1er retour) ne decide que RECONNU — un nom
-    -- dans une langue inconnue n'est pas une preuve d'autre spécialité — et
-    -- l'id retail 263 est cherche parmi les retours numeriques.
-    if specIndex and type(GetSpecializationInfo) == "function" then
-        local okI, name, r2, r3, r4, r5, r6 = pcall(GetSpecializationInfo, specIndex)
-        if okI and not (issecretvalue and issecretvalue(name)) and type(name) == "string" then
-            local lower = name:lower()
-            if SPEC_ENH[lower] then
-                enhState = true
-                enhDetail = "spec " .. specIndex .. " (" .. name .. ")"
-                LearnSpecIndex(specIndex)
-                return
-            elseif SPEC_OTHER[lower] then
-                enhState = false
-                enhDetail = "spec " .. specIndex .. " (" .. name .. ")"
-                return
-            end
-            -- nom non reconnu : aucune decision, on continue
-        end
-        if not (issecretvalue and (issecretvalue(r2) or issecretvalue(r3)
-            or issecretvalue(r4) or issecretvalue(r5) or issecretvalue(r6))) then
-            for _, v in ipairs({ r2, r3, r4, r5, r6 }) do
-                if v == ENH_SPEC_ID then
-                    enhState = true
-                    enhDetail = "spec id " .. v
-                    LearnSpecIndex(specIndex)
-                    return
-                end
-            end
-        end
-    end
-
-    -- voie 1bis : ce client n'expose pas les globales mais range les API de
-    -- specialisation dans C_SpecializationInfo. Meme logique que la voie 1 :
-    -- la position des retours varie, seules les valeurs RECONNUES decident
-    -- (nom exact d'une spé, ou id 263) — tout le reste n'est pas une preuve.
-    if specIndex and C_SpecializationInfo
-        and type(C_SpecializationInfo.GetSpecializationInfo) == "function" then
-        local okI, r1, r2, r3, r4, r5, r6, r7, r8 =
-            pcall(C_SpecializationInfo.GetSpecializationInfo, specIndex)
-        if okI then
-            local values = { r1, r2, r3, r4, r5, r6, r7, r8 }
-            local anySecret = false
-            for _, v in ipairs(values) do
-                if issecretvalue and issecretvalue(v) then anySecret = true; break end
-            end
-            if not anySecret then
-                local enhName, otherName, enhID = nil, nil, nil
-                for _, v in ipairs(values) do
-                    if type(v) == "string" then
-                        local lower = v:lower()
-                        if SPEC_ENH[lower] then enhName = v
-                        elseif SPEC_OTHER[lower] then otherName = v end
-                    elseif v == ENH_SPEC_ID then enhID = true end
-                end
-                if enhName or enhID then
-                    enhState = true
-                    enhDetail = "C_SpecializationInfo ("
-                        .. (enhName or ("spec id " .. ENH_SPEC_ID)) .. ")"
-                    LearnSpecIndex(specIndex)
-                    return
-                elseif otherName then
-                    enhState = false
-                    enhDetail = "C_SpecializationInfo (" .. otherName .. ")"
-                    return
-                end
-                -- rien de reconnu : aucune decision, on continue
-            end
-        end
-    end
-
-    -- voie 2 : le talent Arme du Maelstrom (API confirmée sur ce client).
-    -- Preuve certaine, AVANT toute decision d'index : ce talent n'appartient
-    -- qu'a l'arbre Amelioration, le trouver avec des points tranche.
-    if type(GetNumTalentTabs) == "function" and type(GetTalentInfo) == "function" then
-        local okT, tabs = pcall(GetNumTalentTabs)
-        if okT and type(tabs) == "number" then
-            for tab = 1, tabs do
-                local okC, count = pcall(GetNumTalents, tab)
-                if okC and type(count) == "number" then
-                    for i = 1, count do
-                        -- GetTalentInfo : nom, icone, palier, colonne, rang
-                        local okI, name, _, _, _, rank = pcall(GetTalentInfo, tab, i)
-                        if okI and type(name) == "string" and NAMES[name:lower()]
-                            and not (issecretvalue and issecretvalue(rank))
-                            and type(rank) == "number" and rank > 0 then
-                            enhState = true
-                            enhDetail = "talent Arme du Maelstrom (rang " .. rank .. ")"
-                            LearnSpecIndex(specIndex)
-                            return
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-    -- voie 3 : arbres de talents (GetTalentTabInfo) — l'onglet Amelioration
-    -- porte strictement plus de points que chacun des deux autres. API
-    -- probablement absente de ce client.
-    if type(GetTalentTabInfo) == "function" then
-        local enhTab, enhPts, pts = nil, 0, {}
-        for tab = 1, 3 do
-            local ok, name, _, spent, fileName = pcall(GetTalentTabInfo, tab)
-            if ok and type(name) == "string" and not (issecretvalue and issecretvalue(spent)) then
-                pts[tab] = type(spent) == "number" and spent or 0
-                if IsEnhName(name) or (type(fileName) == "string" and fileName:lower():find("enhance", 1, true)) then
-                    enhTab, enhPts = tab, pts[tab]
-                end
-            end
-        end
-        if enhTab then
-            enhState = true
-            for tab = 1, 3 do
-                if tab ~= enhTab and pts[tab] >= enhPts then enhState = false end
-            end
-            enhDetail = (pts[1] or "?") .. "/" .. (pts[2] or "?") .. "/" .. (pts[3] or "?")
-            if enhState then LearnSpecIndex(specIndex) end
-            if enhState ~= nil then return end
-        end
-    end
-
-    -- jetons du moteur (index, id de spé) : jamais de decision seuls — leur
-    -- sens varie selon les clients. Seule la comparaison aux jetons APPRIS
-    -- pour le compte — observes pendant que l'Arme du Maelstrom etait
-    -- active — peut cacher la barre. Sans apprentissage : inconnu, barre
-    -- affichee.
-    if db then
-        local specID = GetSpecID(specIndex)
-        local learnedIdx, learnedID = db.enhSpecIndex, db.enhSpecID
-        local matchIdx = specIndex ~= nil and learnedIdx ~= nil and specIndex == learnedIdx
-        local matchID = specID ~= nil and learnedID ~= nil and specID == learnedID
-        local mismatchIdx = specIndex ~= nil and learnedIdx ~= nil and specIndex ~= learnedIdx
-        local mismatchID = specID ~= nil and learnedID ~= nil and specID ~= learnedID
-        if matchIdx or matchID then
-            enhState = true
-            enhDetail = "jeton appris (" .. tostring(specID or specIndex) .. ")"
-        elseif mismatchIdx or mismatchID then
-            enhState = false
-            enhDetail = "jetons " .. tostring(specIndex) .. "/" .. tostring(specID)
-                .. " (appris : " .. tostring(learnedIdx) .. "/" .. tostring(learnedID) .. ")"
-        elseif specIndex ~= nil or specID ~= nil then
-            enhDetail = "spec " .. tostring(specIndex) .. "/" .. tostring(specID) .. " (non appris)"
-        end
-    end
-end
-
--- Porte d'entree de l'option : vrai = l'addon s'affiche. Cache la detection
--- (enhState) ; tant que la specialisation n'est pas certaine, la barre reste
--- visible — jamais de barre perdue sur une conjecture.
-local function EnhAllowed()
-    if not (db and db.enhOnly) then return true end
-    if enhState == nil then
-        local now = GetTime()
-        if not enhLastTry or now - enhLastTry >= 1 then
-            enhLastTry = now
-            DetectEnhancement()
-        end
-    end
-    return enhState ~= false
+    Update()
 end
 
 local function ReadStacks()
@@ -1083,9 +850,8 @@ local function RefreshGlow(stacks)
     -- c'est la valeur des StatusBar qui les rend visibles a 5 stacks. En
     -- combat, la valeur vient du pilote natif (moteur du client) : nos
     -- couches y restent vides et le pilote prend le relais visuellement.
-    -- Hors Amelioration avec /mw enhance : pas de halo non plus — sauf si
-    -- l'Arme du Maelstrom est active (mode Amelioration de facto).
-    local want = db.glow and (mwPresent or EnhAllowed()) and true or false
+    -- Barre masquee pour ce personnage (/mw off) : pas de halo non plus.
+    local want = db.glow and not BarDisabled() and true or false
     if want ~= lastWant or glowDirty then
         lastWant, glowDirty = want, false
         lastGlowScan = GetTime()
@@ -1131,7 +897,7 @@ local function RefreshGlow(stacks)
 end
 
 ---------------------------------------------------------------- logique
-local function Update()
+function Update()
     if not db then return end
     local stacks = GetStacks()
     local inCombat = UnitAffectingCombat("player")
@@ -1143,28 +909,10 @@ local function Update()
     -- en mode test ou en mode edition, le fonctionnement habituel reprend.
     local nativeActive = nativeLayer and inCombat and not testStacks and not unlocked
 
-    -- Etat lisible de l'Arme du Maelstrom : garde en combat (lectures secretes,
-    -- on garde le dernier etat connu). Utilise par la porte de l'option /mw
-    -- enhance : un personnage qui a le buff EST en mode Amelioration, quoi que
-    -- dise l'index du moteur (hybrides a points dominants ailleurs).
-    if not secret and type(stacks) == "number" then
-        mwPresent = stacks > 0
-    end
-
-    -- Calibration de l'index de spécialisation : pendant que l'Arme du
-    -- Maelstrom est active et lisible (hors combat), l'index courant est
-    -- celui de l'Amélioration pour ce personnage — c'est lui qui permettra
-    -- de cacher les autres spécialisations sans jamais conjecturer.
-    if not (db and db.enhSpecIndex) and not unlocked and not inCombat and not secret
-        and type(stacks) == "number" and stacks > 0 then
-        LearnSpecIndex(GetSpecIndex())
-    end
-
-    -- Option /mw enhance : hors Amelioration, tout se cache (halos compris :
-    -- RefreshGlow consulte EnhAllowed). Le buff actif passe devant tout, le
-    -- mode edition reste visible pour pouvoir regler l'addon, et une
-    -- specialisation non prouvee ne cache jamais rien (echec ouvert).
-    if db.enhOnly and not unlocked and not mwPresent and not EnhAllowed() then
+    -- Option /mw on | /mw off : barre masquee pour ce personnage — tout se
+    -- cache (halos compris : RefreshGlow consulte BarDisabled). Le mode
+    -- edition reste visible pour pouvoir regler l'addon et reactiver.
+    if BarDisabled() and not unlocked then
         if nativeHost then nativeHost:SetAlpha(0) end
         bar:Hide()
         count:Hide()
@@ -1386,8 +1134,8 @@ local function BuildOptions()
         function() return unlocked end, function(v) SetUnlocked(v) end)
     Check(T("Always show the bar (/mw always)"),
         function() return db.alwaysShow end, function(v) db.alwaysShow = v; Update() end)
-    Check(T("Only show in Enhancement spec (/mw enhance)"),
-        function() return db.enhOnly end, function(v) db.enhOnly = v; enhState = nil; Update() end)
+    Check(T("Show the bar for this character (/mw on / /mw off)"),
+        function() return not BarDisabled() end, function(v) SetBarEnabled(v) end)
     Check(T("Show the stack count on the bar (/mw count)"),
         function() return db.showCount end, function(v) db.showCount = v; NativeChanged(); Update() end)
 
@@ -1536,6 +1284,14 @@ ev:SetScript("OnEvent", function(self, event, unit, ...)
         active = true
         InstallErrorLog()
 
+        -- Visibilite par personnage (/mw on | /mw off) : cle nom-royaume. Les
+        -- clefs de la 1.6.0 (option /mw enhance retiree) sont nettoyees : la
+        -- barre revient a tous ceux que son option pouvait cacher a tort.
+        local name = UnitName("player")
+        local realm = (GetRealmName and GetRealmName()) or ""
+        hiddenKey = (name or "?") .. "-" .. realm
+        db.enhOnly, db.enhSpecIndex, db.enhSpecID = nil, nil, nil
+
         -- Nom localise du sort, quelle que soit la langue du client
         local locName
         if C_Spell and C_Spell.GetSpellName then
@@ -1554,10 +1310,6 @@ ev:SetScript("OnEvent", function(self, event, unit, ...)
         for _, e in ipairs({ "ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR" }) do
             pcall(self.RegisterEvent, self, e) -- certains evenements n'existent pas sur tous les clients
         end
-        -- points de talents deplaces (option /mw enhance) : idem, en tolérant
-        for _, e in ipairs({ "PLAYER_TALENT_UPDATE", "CHARACTER_POINTS_CHANGED" }) do
-            pcall(self.RegisterEvent, self, e)
-        end
         self:RegisterEvent("UNIT_AURA")
         self:RegisterEvent("PLAYER_REGEN_DISABLED")
         self:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -1573,10 +1325,6 @@ ev:SetScript("OnEvent", function(self, event, unit, ...)
     elseif event == "UNIT_AURA" then
         if unit == "player" then Update() end
     else
-        if event == "PLAYER_TALENT_UPDATE" or event == "CHARACTER_POINTS_CHANGED" then
-            -- points deplaces : la specialisation sera relue a la prochaine maj
-            enhState = nil
-        end
         if event == "PLAYER_REGEN_ENABLED" then
             -- couleurs, compteur ou halos changes en combat : reconstruire
             if nativeDirty then
@@ -1707,107 +1455,8 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
                 print(i, tostring(name), tostring(count), tostring(spellId))
             end
         end
-        print("API: " .. ((C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) and "C_UnitAuras" or "UnitBuff") .. ", build " .. tostring(BUILD) .. ", buffs: " .. n)
-        DetectEnhancement()
-        print("spec: " .. (enhState == true and "Enhancement" or enhState == false and "other" or "unknown")
-            .. (enhDetail and (" (" .. enhDetail .. ")") or "")
-            .. ", jetons appris: " .. tostring(db and db.enhSpecIndex)
-            .. "/" .. tostring(db and db.enhSpecID))
-        print("spec APIs: GetSpecialization=" .. type(GetSpecialization)
-            .. ", C_SpecializationInfo.GetSpecialization="
-            .. tostring(C_SpecializationInfo and type(C_SpecializationInfo.GetSpecialization))
-            .. ", GetSpecializationInfo=" .. type(GetSpecializationInfo)
-            .. ", GetTalentTabInfo=" .. type(GetTalentTabInfo)
-            .. ", GetNumTalentTabs=" .. type(GetNumTalentTabs)
-            .. ", GetTalentInfo=" .. type(GetTalentInfo)
-            .. ", GetActiveTalentGroup=" .. type(GetActiveTalentGroup))
-        do
-            local idx = GetSpecIndex()
-            if idx then
-                print("  index de spé courant (GetSpecIndex) : " .. idx
-                    .. ", id de spé : " .. tostring(GetSpecID(idx)))
-            end
-        end
-        if C_SpecializationInfo then
-            -- sondage direct des spés par indice (GetNumSpecializationsForClassID
-            -- n'en a annonce qu'une ici, mais le 6e retour de GetSpecializationInfo
-            -- vaut 4) ; contenu des tables de maîtrises : si celle de l'Amélioration
-            -- contient un sort Maelström, son id sera identifiable sans calibration
-            if type(C_SpecializationInfo.GetSpecializationInfo) == "function" then
-                for i = 1, 4 do
-                    local sid = GetSpecID(i)
-                    if sid then
-                        print("  spé " .. i .. " : id " .. sid)
-                        if type(C_SpecializationInfo.GetSpecializationMasterySpells) == "function" then
-                            local okM, m = pcall(C_SpecializationInfo.GetSpecializationMasterySpells, sid)
-                            if okM and type(m) == "table" then
-                                local parts = {}
-                                for _, v in ipairs(m) do
-                                    if #parts >= 10 then parts[#parts + 1] = "…"; break end
-                                    if issecretvalue and issecretvalue(v) then parts[#parts + 1] = "<secret>"
-                                    else parts[#parts + 1] = tostring(v) end
-                                end
-                                if #parts == 0 then
-                                    for k, v in pairs(m) do
-                                        if #parts >= 10 then parts[#parts + 1] = "…"; break end
-                                        parts[#parts + 1] = tostring(k) .. "=" .. tostring(v)
-                                    end
-                                end
-                                print("    maîtrises : " .. table.concat(parts, ", "))
-                            elseif okM then
-                                print("    maîtrises : " .. tostring(m))
-                            end
-                        end
-                    end
-                end
-            end
-            if type(C_SpecializationInfo.GetInspectSpecialization) == "function" then
-                local okG, v = pcall(C_SpecializationInfo.GetInspectSpecialization, "player")
-                if okG then print("  GetInspectSpecialization(player) : " .. tostring(v)) end
-            end
-        end
-        if C_SpecializationInfo then
-            -- contenu de la table : une méthode de plus (un nom, un id de spé)
-            -- pourrait permettre une decision certaine sans calibration
-            local okK, keys = pcall(function()
-                local t = {}
-                for k in pairs(C_SpecializationInfo) do t[#t + 1] = tostring(k) end
-                table.sort(t)
-                return table.concat(t, ", ")
-            end)
-            if okK and keys ~= "" then print("  C_SpecializationInfo : " .. keys) end
-            local idx = GetSpecIndex()
-            if idx and type(C_SpecializationInfo.GetSpecializationInfo) == "function" then
-                local okI, r1, r2, r3, r4, r5, r6 = pcall(C_SpecializationInfo.GetSpecializationInfo, idx)
-                if okI then
-                    local parts = {}
-                    for i, v in ipairs({ r1, r2, r3, r4, r5, r6 }) do
-                        if issecretvalue and issecretvalue(v) then parts[#parts + 1] = "<secret>"
-                        elseif type(v) == "string" and #v > 40 then parts[#parts + 1] = "texte(long)"
-                        else parts[#parts + 1] = tostring(v) .. "(" .. type(v) .. ")" end
-                    end
-                    print("  GetSpecializationInfo(" .. idx .. ") : " .. table.concat(parts, ", "))
-                end
-            end
-            if type(C_SpecializationInfo.GetSpecIDs) == "function" then
-                local okS, a, b, c, d = pcall(C_SpecializationInfo.GetSpecIDs)
-                if okS then print("  GetSpecIDs : " .. tostring(a) .. ", " .. tostring(b) .. ", "
-                    .. tostring(c) .. ", " .. tostring(d)) end
-            end
-            for _, m in ipairs({ "IsInitialized", "IsSpecSelectionEnabled", "GetActiveSpecGroup" }) do
-                if type(C_SpecializationInfo[m]) == "function" then
-                    local okM, v = pcall(C_SpecializationInfo[m])
-                    if okM then print("  " .. m .. " : " .. tostring(v)) end
-                end
-            end
-        end
-        if type(GetTalentTabInfo) == "function" then
-            for tab = 1, 3 do
-                local ok, name, _, spent, fileName = pcall(GetTalentTabInfo, tab)
-                print("  arbre " .. tab .. " : ok=" .. tostring(ok) .. " nom=" .. tostring(name)
-                    .. " points=" .. tostring(spent) .. " fichier=" .. tostring(fileName))
-            end
-        end
+        print("API: " .. ((C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) and "C_UnitAuras" or "UnitBuff") .. ", build " .. tostring(BUILD) .. ", buffs: " .. n
+            .. ", bar for this character: " .. (BarDisabled() and "off" or "on"))
     elseif cmd == "glow" then
         db.glow = not db.glow
         glowDirty = true
@@ -1873,24 +1522,11 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
         db.alwaysShow = not db.alwaysShow
         Update()
         print(PREFIX .. T("always show ") .. (db.alwaysShow and T("on") or T("off")))
-    elseif cmd == "enhance" or cmd == "amelioration" then
-        -- /mw enhance : n'afficher l'addon qu'en spécialisation Amélioration
-        db.enhOnly = not db.enhOnly
-        enhState = nil
-        print(PREFIX .. T("enhancement only ") .. (db.enhOnly and T("on") or T("off")))
-        if db.enhOnly then
-            DetectEnhancement()
-            if enhState == nil then
-                print(PREFIX .. T("detected spec: ") .. T("unknown")
-                    .. (enhDetail and (" (" .. enhDetail .. ")") or ""))
-                print(PREFIX .. T("the spec will be pinned as soon as Maelstrom Weapon is active"))
-            else
-                print(PREFIX .. T("detected spec: ")
-                    .. (enhState == true and T("Enhancement") or T("another spec"))
-                    .. (enhDetail and (" (" .. enhDetail .. ")") or ""))
-            end
-        end
-        Update()
+    elseif cmd == "on" or cmd == "off" then
+        -- /mw on | /mw off : afficher ou masquer la barre pour ce personnage
+        SetBarEnabled(cmd == "on")
+        print(PREFIX .. T("bar for this character: ")
+            .. (BarDisabled() and T("off") or T("on")))
     elseif cmd == "count" or cmd == "compteur" then
         -- /mw count : compteur de stacks. Variantes de position :
         -- /mw count pos above|center|below, /mw count offset <x> <y>
@@ -1965,6 +1601,6 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
         Update()
     else
         print(PREFIX .. "v" .. (AddonVersion() or "?") .. " rev" .. REV
-            .. " : /mw options | move | lock | always | enhance | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <buff name> | setup | log | testerror | debug")
+            .. " : /mw options | move | lock | always | on | off | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <buff name> | setup | log | testerror | debug")
     end
 end

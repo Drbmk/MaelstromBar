@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.1
+
+- The `/mw enhance` option introduced in 1.6.0 is replaced by something much simpler: **show or hide the bar per character** — `/mw on` and `/mw off`, or a checkbox in the options panel ("Show the bar for this character"). Each character keeps its own setting, so you can turn the addon off on the characters you don't play Enhancement on.
+- The whole specialization-detection machinery is gone. On this client the game engine exposes no spec name and no reliable spec index, and a wrong guess could hide the bar of an Enhancement Shaman (reported by a user: the bar disappeared despite the talent and active stacks). Saved settings from 1.6.0 are cleaned up on login, so anyone affected gets their bar back simply by updating.
+
 ## 1.6.0
 
 - New: **Enhancement-only display** — `/mw enhance`, or "Only show in Enhancement spec" in the options panel. On non-Enhancement Shamans the whole addon goes quiet: bar, stack count and action-bar glow all hide, and everything comes back the moment the specialization does. Off by default, so nothing changes for existing users. The spec is read through a chain of fallbacks (the client's specialization API, then the talent trees, then the Maelstrom Weapon talent itself — APIs verified on the Forever client), and detection is fail-open: if the spec cannot be read, the addon stays visible rather than hiding on a guess. `/mw debug` reports which way the spec was detected.
