@@ -1,10 +1,10 @@
 -- MaelstromBar by Petitcorps : Maelstrom Weapon stack bar (Retail style), standalone.
--- Commands: /mw options | move | lock | always | on | off | icon | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <name> | setup | log | testerror | debug
+-- Commands: /mw options | move | lock | always | min <n> | on | off | icon | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <name> | setup | log | testerror | debug
 
 local MAX_STACKS = 5
 local SQ_W, SQ_H, SQ_GAP = 28, 22, 3
 local BUILD = select(4, GetBuildInfo()) or 0
-local REV = 58 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
+local REV = 59 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
 
 -- Localisation : les textes sont ecrits en anglais (cle) ; frFR les traduit.
 local PREFIX = "|cff00aaffMaelstromBar|r : "
@@ -55,6 +55,8 @@ if GetLocale() == "frFR" then
         ["options panel unavailable"] = "panneau d'options indisponible",
         ["/mw color [full] <r> <g> <b>  (values from 0 to 1)"] = "/mw color [full] <r> <g> <b>  (valeurs de 0 à 1)",
         ["always show "] = "affichage permanent ",
+        ["shown from stack: "] = "affichée dès le stack : ",
+        ["Show the bar from stack (1-5, /mw min)"] = "Afficher la barre à partir du stack (1-5, /mw min)",
         ["bar for this character: "] = "barre pour ce personnage : ",
         ["Enable the bar for this character (/mw on / /mw off)"] = "Activer la barre pour ce personnage (/mw on / /mw off)",
         ["minimap icon "] = "icône de minicarte ",
@@ -90,7 +92,7 @@ local function T(s) return LOC[s] or s end
 
 local DEFAULTS = {
     point = "CENTER", relPoint = "CENTER", x = 0, y = -150,
-    scale = 1, auraName = nil, alwaysShow = false,
+    scale = 1, auraName = nil, alwaysShow = false, minStacks = 1,
     sqW = SQ_W, sqH = SQ_H, sqGap = SQ_GAP,
     colorNormal = { 0, 0.55, 1 },
     colorFull = { 0.55, 0.95, 1 },
@@ -945,7 +947,12 @@ function Update()
     -- Valeur secrete : aucune comparaison possible (barre toujours visible)
     RefreshGlow(stacks)
 
-    if unlocked or db.alwaysShow or inCombat or secret or stacks > 0 then
+    -- Seuil d'affichage (/mw min N) : la barre n'apparait qu'a partir de N
+    -- stacks (1 = des le premier stack, comportement historique). Toujours
+    -- visible en mode edition, avec "affichage permanent", en combat (le
+    -- moteur du jeu affiche alors les stacks reels, illisibles pour l'addon)
+    -- et pour une valeur secrete (on ne peut pas comparer : on reste visible).
+    if unlocked or db.alwaysShow or inCombat or secret or stacks >= (db.minStacks or 1) then
         bar:Show()
     else
         bar:Hide()
@@ -1076,6 +1083,23 @@ local function BuildOptions()
         y = y - 30
     end
 
+    -- Stepper numerique (+/-) ; apply = action a mener apres le changement
+    -- (taille par defaut, sinon Update pour le seuil d'affichage)
+    local function Stepper(text, key, lo, hi, apply)
+        Label(T(text), "GameFontHighlight", 20, y)
+        local val = Label("", "GameFontHighlight", 230, y - 6)
+        local function Set(v)
+            v = math.max(lo, math.min(hi, math.floor(v + 0.5)))
+            db[key] = v
+            if apply then apply() else ApplySize() end
+            val:SetText(tostring(v))
+        end
+        refreshers[#refreshers + 1] = function() val:SetText(tostring(db[key])) end
+        Button("-", 30, 260, y, function() Set(db[key] - 1) end)
+        Button("+", 30, 300, y, function() Set(db[key] + 1) end)
+        y = y - 26
+    end
+
     local function ColorRow(text, key)
         local btn = CreateFrame("Button", nil, panel)
         btn:SetSize(24, 24)
@@ -1165,6 +1189,10 @@ local function BuildOptions()
     Check(T("Show the stack count on the bar (/mw count)"),
         function() return db.showCount end, function(v) db.showCount = v; NativeChanged(); Update() end)
 
+    y = y - 8
+    Stepper("Show the bar from stack (1-5, /mw min)", "minStacks", 1, MAX_STACKS, function() Update() end)
+    y = y - 6
+
     y = y - 6
     Label(T("Colors (/mw color)"), "GameFontNormal"); y = y - 26
     ColorRow(T("Stacks 1 to 4"), "colorNormal")
@@ -1220,20 +1248,6 @@ local function BuildOptions()
     y = y - 36
 
     Label(T("Size (/mw size)"), "GameFontNormal"); y = y - 26
-    local function Stepper(text, key, lo, hi)
-        Label(T(text), "GameFontHighlight", 20, y)
-        local val = Label("", "GameFontHighlight", 230, y - 6)
-        local function Set(v)
-            v = math.max(lo, math.min(hi, math.floor(v + 0.5)))
-            db[key] = v
-            ApplySize()
-            val:SetText(tostring(v))
-        end
-        refreshers[#refreshers + 1] = function() val:SetText(tostring(db[key])) end
-        Button("-", 30, 260, y, function() Set(db[key] - 1) end)
-        Button("+", 30, 300, y, function() Set(db[key] + 1) end)
-        y = y - 26
-    end
     Stepper("Square width", "sqW", 10, 80)
     Stepper("Square height", "sqH", 6, 60)
     Stepper("Spacing between squares", "sqGap", 0, 30)
@@ -1720,6 +1734,15 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
         db.alwaysShow = not db.alwaysShow
         Update()
         print(PREFIX .. T("always show ") .. (db.alwaysShow and T("on") or T("off")))
+    elseif cmd == "min" then
+        -- /mw min <1-5> : seuil d'affichage de la barre (nombre de stacks
+        -- minimum). Sans argument : affiche le seuil courant.
+        local n = tonumber((arg:match("^(%d+)")))
+        if n then
+            db.minStacks = math.max(1, math.min(MAX_STACKS, math.floor(n)))
+            Update()
+        end
+        print(PREFIX .. T("shown from stack: ") .. tostring(db.minStacks or 1))
     elseif cmd == "on" or cmd == "off" then
         -- /mw on | /mw off : afficher ou masquer la barre pour ce personnage
         SetBarEnabled(cmd == "on")
@@ -1805,6 +1828,6 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
         Update()
     else
         print(PREFIX .. "v" .. (AddonVersion() or "?") .. " rev" .. REV
-            .. " : /mw options | move | lock | always | on | off | icon | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <buff name> | setup | log | testerror | debug")
+            .. " : /mw options | move | lock | always | min <n> | on | off | icon | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <buff name> | setup | log | testerror | debug")
     end
 end
