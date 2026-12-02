@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.1
+
+- The addon now shows its icon — the Maelstrom Weapon spell logo — in the game's AddOns list, instead of the default question mark.
+
 ## 1.7.0
 
 - New: **minimum stacks before the bar appears** — `/mw min 1-5`, or the "Minimum stacks" row in the options panel. The bar stays hidden until you reach that many stacks; default is 1 (from the first stack), so nothing changes for existing users. Applies out of combat — in combat the stacks are displayed by the game engine itself and cannot be thresholded; "always show" still overrides it.
