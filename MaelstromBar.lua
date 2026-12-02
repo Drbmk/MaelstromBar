@@ -4,7 +4,7 @@
 local MAX_STACKS = 5
 local SQ_W, SQ_H, SQ_GAP = 28, 22, 3
 local BUILD = select(4, GetBuildInfo()) or 0
-local REV = 54 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
+local REV = 55 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
 
 -- Localisation : les textes sont ecrits en anglais (cle) ; frFR les traduit.
 local PREFIX = "|cff00aaffMaelstromBar|r : "
@@ -56,7 +56,7 @@ if GetLocale() == "frFR" then
         ["/mw color [full] <r> <g> <b>  (values from 0 to 1)"] = "/mw color [full] <r> <g> <b>  (valeurs de 0 à 1)",
         ["always show "] = "affichage permanent ",
         ["bar for this character: "] = "barre pour ce personnage : ",
-        ["Show the bar for this character (/mw on / /mw off)"] = "Afficher la barre pour ce personnage (/mw on / /mw off)",
+        ["Enable the bar for this character (/mw on / /mw off)"] = "Activer la barre pour ce personnage (/mw on / /mw off)",
         ["minimap icon "] = "icône de minicarte ",
         ["Show the minimap icon (/mw icon)"] = "Afficher l'icône sur la minicarte (/mw icon)",
         ["left click: options"] = "clic gauche : options",
@@ -1155,7 +1155,7 @@ local function BuildOptions()
         function() return unlocked end, function(v) SetUnlocked(v) end)
     Check(T("Always show the bar (/mw always)"),
         function() return db.alwaysShow end, function(v) db.alwaysShow = v; Update() end)
-    Check(T("Show the bar for this character (/mw on / /mw off)"),
+    Check(T("Enable the bar for this character (/mw on / /mw off)"),
         function() return not BarDisabled() end, function(v) SetBarEnabled(v) end)
     Check(T("Show the minimap icon (/mw icon)"),
         function() return db.minimapIcon ~= false end,
@@ -1296,18 +1296,25 @@ local function MWIconTexture()
     -- texture captee sur le buff actif : la source la plus sure
     if mmIconTex ~= nil then return mmIconTex end
     -- sinon, chaque ID connu du sort via les API de sort (408498 est le
-    -- descripteur de l'Arme du Maelstrom sur ce client, absent de SPELL_IDS)
+    -- descripteur de l'Arme du Maelstrom sur ce client, absent de SPELL_IDS).
+    -- GetSpellInfo : nom, rang, ICONE (3e retour), ... — l'icone peut etre un
+    -- chemin (string) ou un identifiant de fichier (number) selon le client.
+    local function usable(tex)
+        if tex == nil then return false end
+        if issecretvalue and issecretvalue(tex) then return false end
+        return type(tex) == "string" or type(tex) == "number"
+    end
     local ids = { 408505, 408498, 53817, 344179 }
     if C_Spell and C_Spell.GetSpellTexture then
         for _, id in ipairs(ids) do
             local ok, tex = pcall(C_Spell.GetSpellTexture, id)
-            if ok and type(tex) == "string" and tex ~= "" then return tex end
+            if ok and usable(tex) then return tex end
         end
     end
     if GetSpellInfo then
         for _, id in ipairs(ids) do
-            local ok, _, _, tex = pcall(GetSpellInfo, id)
-            if ok and type(tex) == "string" and tex ~= "" then return tex end
+            local ok, _, _, icon = pcall(GetSpellInfo, id)
+            if ok and usable(icon) then return icon end
         end
     end
     return "Interface\\Icons\\INV_Misc_QuestionMark"
@@ -1390,11 +1397,10 @@ local function BuildMinimapIcon()
         elseif button == "RightButton" then
             -- activation seulement : le clic droit affiche la barre de ce
             -- personnage si elle est cachee (la masquer reste a /mw off ou
-            -- au panneau d'options)
-            if BarDisabled() then
-                SetBarEnabled(true)
-                print(PREFIX .. T("bar for this character: ") .. T("on"))
-            end
+            -- au panneau d'options). Message systematique : le clic est
+            -- toujours confirme, barre deja visible ou pas.
+            if BarDisabled() then SetBarEnabled(true) end
+            print(PREFIX .. T("bar for this character: ") .. T("on"))
         end
     end)
     mmButton:SetScript("OnEnter", function(self)
@@ -1608,6 +1614,38 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
         end
         print("API: " .. ((C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) and "C_UnitAuras" or "UnitBuff") .. ", build " .. tostring(BUILD) .. ", buffs: " .. n
             .. ", bar for this character: " .. (BarDisabled() and "off" or "on"))
+        do
+            -- sources du logo du bouton de minicarte : la premiere qui marche
+            -- gagne ; cette sonde montre ce que chacune renvoie reellement
+            local function d(v)
+                if v == nil then return "nil" end
+                if issecretvalue and issecretvalue(v) then return "<secret>" end
+                return tostring(v) .. "(" .. type(v) .. ")"
+            end
+            local parts = { "capture=" .. d(mmIconTex) }
+            if C_Spell and C_Spell.GetSpellTexture then
+                local ok, t = pcall(C_Spell.GetSpellTexture, 408505)
+                parts[#parts + 1] = "GetSpellTexture=" .. (ok and d(t) or "erreur")
+            else
+                parts[#parts + 1] = "GetSpellTexture=absente"
+            end
+            if GetSpellInfo then
+                local ok, _, _, ic = pcall(GetSpellInfo, 408505)
+                parts[#parts + 1] = "GetSpellInfo=" .. (ok and d(ic) or "erreur")
+            else
+                parts[#parts + 1] = "GetSpellInfo=absente"
+            end
+            if C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
+                for id in pairs(SPELL_IDS) do
+                    local okA, a = pcall(C_UnitAuras.GetPlayerAuraBySpellID, id)
+                    if okA and a then
+                        parts[#parts + 1] = "aura.icon=" .. d(a.icon)
+                        break
+                    end
+                end
+            end
+            print("icone minicarte : " .. table.concat(parts, ", "))
+        end
     elseif cmd == "glow" then
         db.glow = not db.glow
         glowDirty = true
