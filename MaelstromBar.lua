@@ -4,7 +4,7 @@
 local MAX_STACKS = 5
 local SQ_W, SQ_H, SQ_GAP = 28, 22, 3
 local BUILD = select(4, GetBuildInfo()) or 0
-local REV = 52 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
+local REV = 53 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
 
 -- Localisation : les textes sont ecrits en anglais (cle) ; frFR les traduit.
 local PREFIX = "|cff00aaffMaelstromBar|r : "
@@ -117,6 +117,9 @@ local unlocked = false
 local testStacks = nil
 local openOptions -- defini quand le panneau d'options est construit
 local UpdateMinimapIcon -- defini plus bas : visibilite du bouton de minicarte
+local mmButton      -- bouton de minicarte (construit plus bas)
+local mmIconTex     -- texture du sort, captee sur l'aura active (source la plus sure)
+local RefreshMinimapIconTex -- defini plus bas : applique la texture captee au bouton
 local active = false -- vrai uniquement pour un chaman (l'addon ne fait rien pour les autres classes)
 
 ---------------------------------------------------------------- helpers
@@ -182,6 +185,16 @@ local function ReadStacks()
             local okA, a = pcall(C_UnitAuras.GetPlayerAuraBySpellID, id)
             if okA and a then
                 local c = a.applications
+                -- logo du sort pour le bouton de minicarte : capture la
+                -- texture de l'aura active — la source la plus sure (c'est
+                -- celle du jeu, correcte dans toutes les langues du client)
+                if mmIconTex == nil then
+                    local ic = a.icon
+                    if ic ~= nil and not (issecretvalue and issecretvalue(ic)) then
+                        mmIconTex = ic
+                        pcall(RefreshMinimapIconTex)
+                    end
+                end
                 if issecretvalue and issecretvalue(c) then return c end
                 if not (c and c > 0) then c = 1 end
                 return c
@@ -1277,18 +1290,25 @@ end
 -- Bouton autour de la minicarte avec le logo du sort Arme du Maelstrom :
 -- clic gauche = options, clic droit = afficher/masquer la barre pour ce
 -- personnage, glisser pour le deplacer le long de la minicarte (angle
--- sauvegarde). Option /mw icon pour le masquer.
-local mmButton
-
+-- sauvegarde). Option /mw icon pour le masquer. (mmButton et mmIconTex sont
+-- declares en tete de fichier : ReadStacks capture la texture du buff.)
 local function MWIconTexture()
-    -- texture du sort lue par ID (toutes langues) ; repli neutre si illisible
+    -- texture captee sur le buff actif : la source la plus sure
+    if mmIconTex ~= nil then return mmIconTex end
+    -- sinon, chaque ID connu du sort via les API de sort (408498 est le
+    -- descripteur de l'Arme du Maelstrom sur ce client, absent de SPELL_IDS)
+    local ids = { 408505, 408498, 53817, 344179 }
     if C_Spell and C_Spell.GetSpellTexture then
-        local ok, tex = pcall(C_Spell.GetSpellTexture, 408505)
-        if ok and type(tex) == "string" and tex ~= "" then return tex end
+        for _, id in ipairs(ids) do
+            local ok, tex = pcall(C_Spell.GetSpellTexture, id)
+            if ok and type(tex) == "string" and tex ~= "" then return tex end
+        end
     end
     if GetSpellInfo then
-        local ok, _, _, tex = pcall(GetSpellInfo, 408505)
-        if ok and type(tex) == "string" and tex ~= "" then return tex end
+        for _, id in ipairs(ids) do
+            local ok, _, _, tex = pcall(GetSpellInfo, id)
+            if ok and type(tex) == "string" and tex ~= "" then return tex end
+        end
     end
     return "Interface\\Icons\\INV_Misc_QuestionMark"
 end
@@ -1311,6 +1331,14 @@ function UpdateMinimapIcon()
     end
 end
 
+-- Applique la texture du sort au bouton (appelee aussi quand ReadStacks
+-- capture la texture de l'aura active, apres la premiere lecture du buff).
+function RefreshMinimapIconTex()
+    if mmButton and mmButton.mmIcon then
+        pcall(mmButton.mmIcon.SetTexture, mmButton.mmIcon, MWIconTexture())
+    end
+end
+
 local function BuildMinimapIcon()
     if mmButton or not Minimap then return end
     mmButton = CreateFrame("Button", "MaelstromBarMinimapButton", Minimap)
@@ -1325,6 +1353,7 @@ local function BuildMinimapIcon()
     icon:SetPoint("CENTER")
     icon:SetTexture(MWIconTexture())
     icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    mmButton.mmIcon = icon -- vise par RefreshMinimapIconTex
     local border = mmButton:CreateTexture(nil, "OVERLAY")
     border:SetSize(53, 53)
     border:SetPoint("TOPLEFT")
