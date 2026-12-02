@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.2
+
+- The minimap icon's right-click now toggles: one click shows the bar for the current character, another hides it. Previously it could only show it (hiding required `/mw off` or the options panel).
+
 ## 1.6.1
 
 - New: **minimap icon** with the Maelstrom Weapon spell logo. Left-click opens the options panel, right-click shows the bar if you have hidden it for the current character, and it can be dragged anywhere around the minimap. Can be turned off (`/mw icon`).
