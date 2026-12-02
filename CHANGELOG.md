@@ -2,7 +2,7 @@
 
 ## 1.6.1
 
-- New: **a minimap icon** with the Maelstrom Weapon spell logo. Left-click opens the options panel, right-click shows or hides the bar for the current character, and it can be dragged anywhere around the minimap. It can be turned off (`/mw icon` or the options panel).
+- New: **a minimap icon** with the Maelstrom Weapon spell logo. Left-click opens the options panel, right-click shows the bar if you have hidden it for the current character, and it can be dragged anywhere around the minimap. It can be turned off (`/mw icon` or the options panel). The logo is captured from the buff itself, so it is the game's own Maelstrom Weapon icon in every client language.
 - The `/mw enhance` option introduced in 1.6.0 is replaced by something much simpler: **show or hide the bar per character** — `/mw on` and `/mw off`, or a checkbox in the options panel ("Show the bar for this character"). Each character keeps its own setting, so you can turn the addon off on the characters you don't play Enhancement on.
 - The whole specialization-detection machinery (including the talent scan) is gone. On this client the game engine exposes no spec name and no reliable spec index, and a wrong guess could hide the bar of an Enhancement Shaman (reported by a user: the bar disappeared despite the talent and active stacks). Saved settings from 1.6.0 are cleaned up on login, so anyone affected gets their bar back simply by updating.
 

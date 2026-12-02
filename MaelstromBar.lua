@@ -4,7 +4,7 @@
 local MAX_STACKS = 5
 local SQ_W, SQ_H, SQ_GAP = 28, 22, 3
 local BUILD = select(4, GetBuildInfo()) or 0
-local REV = 53 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
+local REV = 54 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
 
 -- Localisation : les textes sont ecrits en anglais (cle) ; frFR les traduit.
 local PREFIX = "|cff00aaffMaelstromBar|r : "
@@ -60,7 +60,7 @@ if GetLocale() == "frFR" then
         ["minimap icon "] = "icône de minicarte ",
         ["Show the minimap icon (/mw icon)"] = "Afficher l'icône sur la minicarte (/mw icon)",
         ["left click: options"] = "clic gauche : options",
-        ["right click: show or hide the bar for this character"] = "clic droit : afficher ou masquer la barre pour ce personnage",
+        ["right click: show the bar for this character"] = "clic droit : afficher la barre pour ce personnage",
         ["drag to move along the minimap"] = "glisser pour déplacer le long de la minicarte",
         ["position and size reset"] = "position et taille réinitialisées",
         ["test "] = "test ",
@@ -1388,8 +1388,13 @@ local function BuildMinimapIcon()
         if button == "LeftButton" then
             if openOptions then openOptions() else print(PREFIX .. T("options panel unavailable")) end
         elseif button == "RightButton" then
-            SetBarEnabled(BarDisabled()) -- bascule afficher/masquer pour ce personnage
-            print(PREFIX .. T("bar for this character: ") .. (BarDisabled() and T("off") or T("on")))
+            -- activation seulement : le clic droit affiche la barre de ce
+            -- personnage si elle est cachee (la masquer reste a /mw off ou
+            -- au panneau d'options)
+            if BarDisabled() then
+                SetBarEnabled(true)
+                print(PREFIX .. T("bar for this character: ") .. T("on"))
+            end
         end
     end)
     mmButton:SetScript("OnEnter", function(self)
@@ -1397,7 +1402,7 @@ local function BuildMinimapIcon()
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
         GameTooltip:AddLine("MaelstromBar")
         GameTooltip:AddLine(T("left click: options"), 1, 1, 1)
-        GameTooltip:AddLine(T("right click: show or hide the bar for this character"), 1, 1, 1)
+        GameTooltip:AddLine(T("right click: show the bar for this character"), 1, 1, 1)
         GameTooltip:AddLine(T("drag to move along the minimap"), 0.7, 0.7, 0.7)
         GameTooltip:Show()
     end)
