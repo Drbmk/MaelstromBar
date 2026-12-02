@@ -4,7 +4,7 @@
 local MAX_STACKS = 5
 local SQ_W, SQ_H, SQ_GAP = 28, 22, 3
 local BUILD = select(4, GetBuildInfo()) or 0
-local REV = 56 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
+local REV = 57 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
 
 -- Localisation : les textes sont ecrits en anglais (cle) ; frFR les traduit.
 local PREFIX = "|cff00aaffMaelstromBar|r : "
@@ -116,6 +116,7 @@ local db
 local unlocked = false
 local testStacks = nil
 local openOptions -- defini quand le panneau d'options est construit
+local panelChecks = {} -- libelles des cases du panneau, pour /mw debug
 local UpdateMinimapIcon -- defini plus bas : visibilite du bouton de minicarte
 local mmButton      -- bouton de minicarte (construit plus bas)
 local mmIconTex     -- texture du sort, captee sur l'aura active (source la plus sure)
@@ -1071,6 +1072,7 @@ local function BuildOptions()
         fs:SetText(text)
         cb:SetScript("OnClick", function(self) setter(self:GetChecked() and true or false) end)
         refreshers[#refreshers + 1] = function() cb:SetChecked(getter()) end
+        panelChecks[#panelChecks + 1] = text
         y = y - 30
     end
 
@@ -1355,24 +1357,23 @@ local function BuildMinimapIcon()
     mmButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     mmButton:RegisterForDrag("LeftButton")
     mmButton:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
-    -- Liseré dessiné avec WHITE8X8 (texture confirmée sur ce client, celle des
-    -- carrés) : la bordure dorée des boutons standards (UI-Minimap-Button)
-    -- n'existe pas ici. Fond sombre plein cadre + anneau clair d'un pixel.
-    local edge = mmButton:CreateTexture(nil, "BORDER")
-    edge:SetPoint("TOPLEFT", -1, 1)
-    edge:SetPoint("BOTTOMRIGHT", 1, -1)
-    edge:SetTexture("Interface\\Buttons\\WHITE8X8")
-    edge:SetVertexColor(0.85, 0.75, 0.45, 1)
-    local back = mmButton:CreateTexture(nil, "BACKGROUND")
-    back:SetAllPoints()
-    back:SetTexture("Interface\\Buttons\\WHITE8X8")
-    back:SetVertexColor(0.08, 0.08, 0.1, 1)
+    -- Structure éprouvée sur ce client (reprise de RoadmapMathias) : fond
+    -- UI-Minimap-Background, icone 18 px et liseré doré MiniMap-TrackingBorder
+    -- — la bordure UI-Minimap-Button n'existe pas sur ce client.
+    local bg = mmButton:CreateTexture(nil, "BACKGROUND")
+    bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    bg:SetSize(20, 20)
+    bg:SetPoint("TOPLEFT", 7, -5)
     local icon = mmButton:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(20, 20)
-    icon:SetPoint("CENTER")
     icon:SetTexture(MWIconTexture())
+    icon:SetSize(18, 18)
+    icon:SetPoint("TOPLEFT", 7, -6)
     icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
     mmButton.mmIcon = icon -- vise par RefreshMinimapIconTex
+    local border = mmButton:CreateTexture(nil, "OVERLAY")
+    border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+    border:SetSize(53, 53)
+    border:SetPoint("TOPLEFT")
     PlaceMinimapButton()
 
     local atan2 = math.atan2 or function(y, x) return math.atan(y, x) end
@@ -1622,6 +1623,7 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
         end
         print("API: " .. ((C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) and "C_UnitAuras" or "UnitBuff") .. ", build " .. tostring(BUILD) .. ", buffs: " .. n
             .. ", bar for this character: " .. (BarDisabled() and "off" or "on"))
+        print("panneau : " .. #panelChecks .. " cases : " .. table.concat(panelChecks, " | "))
         do
             -- sources du logo du bouton de minicarte : la premiere qui marche
             -- gagne ; cette sonde montre ce que chacune renvoie reellement
