@@ -1,10 +1,10 @@
 -- MaelstromBar by Petitcorps : Maelstrom Weapon stack bar (Retail style), standalone.
--- Commands: /mw options | move | lock | always | on | off | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <name> | setup | log | testerror | debug
+-- Commands: /mw options | move | lock | always | on | off | icon | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <name> | setup | log | testerror | debug
 
 local MAX_STACKS = 5
 local SQ_W, SQ_H, SQ_GAP = 28, 22, 3
 local BUILD = select(4, GetBuildInfo()) or 0
-local REV = 51 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
+local REV = 52 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
 
 -- Localisation : les textes sont ecrits en anglais (cle) ; frFR les traduit.
 local PREFIX = "|cff00aaffMaelstromBar|r : "
@@ -57,6 +57,11 @@ if GetLocale() == "frFR" then
         ["always show "] = "affichage permanent ",
         ["bar for this character: "] = "barre pour ce personnage : ",
         ["Show the bar for this character (/mw on / /mw off)"] = "Afficher la barre pour ce personnage (/mw on / /mw off)",
+        ["minimap icon "] = "icône de minicarte ",
+        ["Show the minimap icon (/mw icon)"] = "Afficher l'icône sur la minicarte (/mw icon)",
+        ["left click: options"] = "clic gauche : options",
+        ["right click: show or hide the bar for this character"] = "clic droit : afficher ou masquer la barre pour ce personnage",
+        ["drag to move along the minimap"] = "glisser pour déplacer le long de la minicarte",
         ["position and size reset"] = "position et taille réinitialisées",
         ["test "] = "test ",
         ["aura name = "] = "nom d'aura = ",
@@ -94,6 +99,8 @@ local DEFAULTS = {
     glow = true,                       -- halo sur le sort a 5 stacks
     colorGlow = { 1, 0.85, 0.2 },
     glowSpell = nil,                   -- nom ou ID ; nil = Eclair
+    minimapIcon = true,                -- bouton autour de la minicarte
+    minimapAngle = 45,                 -- position du bouton (degres autour de la minicarte)
     extraFrames = {},                  -- noms de frames a mettre en surbrillance (ex. OneButton)
 }
 
@@ -109,6 +116,7 @@ local db
 local unlocked = false
 local testStacks = nil
 local openOptions -- defini quand le panneau d'options est construit
+local UpdateMinimapIcon -- defini plus bas : visibilite du bouton de minicarte
 local active = false -- vrai uniquement pour un chaman (l'addon ne fait rien pour les autres classes)
 
 ---------------------------------------------------------------- helpers
@@ -1136,6 +1144,9 @@ local function BuildOptions()
         function() return db.alwaysShow end, function(v) db.alwaysShow = v; Update() end)
     Check(T("Show the bar for this character (/mw on / /mw off)"),
         function() return not BarDisabled() end, function(v) SetBarEnabled(v) end)
+    Check(T("Show the minimap icon (/mw icon)"),
+        function() return db.minimapIcon ~= false end,
+        function(v) db.minimapIcon = v; UpdateMinimapIcon() end)
     Check(T("Show the stack count on the bar (/mw count)"),
         function() return db.showCount end, function(v) db.showCount = v; NativeChanged(); Update() end)
 
@@ -1262,6 +1273,111 @@ local function BuildOptions()
     end
 end
 
+---------------------------------------------------------------- icone de minicarte
+-- Bouton autour de la minicarte avec le logo du sort Arme du Maelstrom :
+-- clic gauche = options, clic droit = afficher/masquer la barre pour ce
+-- personnage, glisser pour le deplacer le long de la minicarte (angle
+-- sauvegarde). Option /mw icon pour le masquer.
+local mmButton
+
+local function MWIconTexture()
+    -- texture du sort lue par ID (toutes langues) ; repli neutre si illisible
+    if C_Spell and C_Spell.GetSpellTexture then
+        local ok, tex = pcall(C_Spell.GetSpellTexture, 408505)
+        if ok and type(tex) == "string" and tex ~= "" then return tex end
+    end
+    if GetSpellInfo then
+        local ok, _, _, tex = pcall(GetSpellInfo, 408505)
+        if ok and type(tex) == "string" and tex ~= "" then return tex end
+    end
+    return "Interface\\Icons\\INV_Misc_QuestionMark"
+end
+
+local function PlaceMinimapButton()
+    if not (mmButton and Minimap) then return end
+    local a = math.rad(db.minimapAngle or 45)
+    local w = ((Minimap:GetWidth() or 140) / 2) + 5
+    mmButton:ClearAllPoints()
+    mmButton:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * w, math.sin(a) * w)
+end
+
+function UpdateMinimapIcon()
+    if not mmButton then return end
+    if db.minimapIcon == false then
+        mmButton:Hide()
+    else
+        PlaceMinimapButton()
+        mmButton:Show()
+    end
+end
+
+local function BuildMinimapIcon()
+    if mmButton or not Minimap then return end
+    mmButton = CreateFrame("Button", "MaelstromBarMinimapButton", Minimap)
+    mmButton:SetFrameStrata("MEDIUM")
+    mmButton:SetFrameLevel(8)
+    mmButton:SetSize(31, 31)
+    mmButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    mmButton:RegisterForDrag("LeftButton")
+    mmButton:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+    local icon = mmButton:CreateTexture(nil, "BACKGROUND")
+    icon:SetSize(20, 20)
+    icon:SetPoint("CENTER")
+    icon:SetTexture(MWIconTexture())
+    icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    local border = mmButton:CreateTexture(nil, "OVERLAY")
+    border:SetSize(53, 53)
+    border:SetPoint("TOPLEFT")
+    border:SetTexture("Interface\\Minimap\\UI-Minimap-Button")
+    PlaceMinimapButton()
+
+    local atan2 = math.atan2 or function(y, x) return math.atan(y, x) end
+    mmButton:SetScript("OnDragStart", function(self)
+        self.dragged = true -- le clic qui suit le relacher ne doit rien ouvrir
+        self:SetScript("OnUpdate", function()
+            local mx, my = Minimap:GetCenter()
+            local scale = Minimap:GetEffectiveScale()
+            local px, py = GetCursorPosition()
+            px, py = px / scale, py / scale
+            db.minimapAngle = math.deg(atan2(py - my, px - mx))
+            PlaceMinimapButton()
+        end)
+    end)
+    mmButton:SetScript("OnDragStop", function(self)
+        self:SetScript("OnUpdate", nil)
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.1, function() if mmButton then mmButton.dragged = nil end end)
+        else
+            self.dragged = nil
+        end
+    end)
+    mmButton:SetScript("OnClick", function(self, button)
+        if self.dragged then
+            self.dragged = nil
+            return
+        end
+        if button == "LeftButton" then
+            if openOptions then openOptions() else print(PREFIX .. T("options panel unavailable")) end
+        elseif button == "RightButton" then
+            SetBarEnabled(BarDisabled()) -- bascule afficher/masquer pour ce personnage
+            print(PREFIX .. T("bar for this character: ") .. (BarDisabled() and T("off") or T("on")))
+        end
+    end)
+    mmButton:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
+        GameTooltip:AddLine("MaelstromBar")
+        GameTooltip:AddLine(T("left click: options"), 1, 1, 1)
+        GameTooltip:AddLine(T("right click: show or hide the bar for this character"), 1, 1, 1)
+        GameTooltip:AddLine(T("drag to move along the minimap"), 0.7, 0.7, 0.7)
+        GameTooltip:Show()
+    end)
+    mmButton:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    UpdateMinimapIcon()
+end
+
 ---------------------------------------------------------------- evenements
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
@@ -1305,6 +1421,7 @@ ev:SetScript("OnEvent", function(self, event, unit, ...)
         ApplySize()
         ApplyBgColor()
         BuildOptions()
+        BuildMinimapIcon()
         BuildGlowTargets()
         BuildNativeLayer()
         for _, e in ipairs({ "ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR" }) do
@@ -1527,6 +1644,12 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
         SetBarEnabled(cmd == "on")
         print(PREFIX .. T("bar for this character: ")
             .. (BarDisabled() and T("off") or T("on")))
+    elseif cmd == "icon" or cmd == "icone" then
+        -- /mw icon : bouton autour de la minicarte (logo du sort)
+        local shown = db.minimapIcon ~= false
+        db.minimapIcon = not shown
+        UpdateMinimapIcon()
+        print(PREFIX .. T("minimap icon ") .. (shown and T("off") or T("on")))
     elseif cmd == "count" or cmd == "compteur" then
         -- /mw count : compteur de stacks. Variantes de position :
         -- /mw count pos above|center|below, /mw count offset <x> <y>
@@ -1601,6 +1724,6 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
         Update()
     else
         print(PREFIX .. "v" .. (AddonVersion() or "?") .. " rev" .. REV
-            .. " : /mw options | move | lock | always | on | off | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <buff name> | setup | log | testerror | debug")
+            .. " : /mw options | move | lock | always | on | off | icon | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <buff name> | setup | log | testerror | debug")
     end
 end
