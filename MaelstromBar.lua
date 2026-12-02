@@ -4,7 +4,7 @@
 local MAX_STACKS = 5
 local SQ_W, SQ_H, SQ_GAP = 28, 22, 3
 local BUILD = select(4, GetBuildInfo()) or 0
-local REV = 59 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
+local REV = 60 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
 
 -- Localisation : les textes sont ecrits en anglais (cle) ; frFR les traduit.
 local PREFIX = "|cff00aaffMaelstromBar|r : "
@@ -56,7 +56,7 @@ if GetLocale() == "frFR" then
         ["/mw color [full] <r> <g> <b>  (values from 0 to 1)"] = "/mw color [full] <r> <g> <b>  (valeurs de 0 à 1)",
         ["always show "] = "affichage permanent ",
         ["shown from stack: "] = "affichée dès le stack : ",
-        ["Show the bar from stack (1-5, /mw min)"] = "Afficher la barre à partir du stack (1-5, /mw min)",
+        ["Minimum stacks (/mw min)"] = "Stacks minimum (/mw min)",
         ["bar for this character: "] = "barre pour ce personnage : ",
         ["Enable the bar for this character (/mw on / /mw off)"] = "Activer la barre pour ce personnage (/mw on / /mw off)",
         ["minimap icon "] = "icône de minicarte ",
@@ -1190,7 +1190,7 @@ local function BuildOptions()
         function() return db.showCount end, function(v) db.showCount = v; NativeChanged(); Update() end)
 
     y = y - 8
-    Stepper("Show the bar from stack (1-5, /mw min)", "minStacks", 1, MAX_STACKS, function() Update() end)
+    Stepper("Minimum stacks (/mw min)", "minStacks", 1, MAX_STACKS, function() Update() end)
     y = y - 6
 
     y = y - 6
