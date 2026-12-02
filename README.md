@@ -16,6 +16,7 @@ Default look: blue squares for 1 to 4 stacks, light cyan at 5 stacks, and a brig
 - **Works in combat with zero configuration**: the stacks are displayed by the game engine itself (see below) — no setup, no other addon, nothing to tick in the game's options.
 - Real-time refresh out of combat: aura events are backed by a fast polling loop (~20 readings per second), even when the client throttles aura events.
 - Shown with at least 1 stack or in combat, or always (option).
+- **Minimum stacks before the bar appears** (`/mw min 4`, 1-5, or the options panel): the bar stays hidden until you reach that many stacks. Applies out of combat — in combat the engine-driven display shows the stacks as they are; "always show" still overrides it.
 - **Show or hide the bar per character** (`/mw on`, `/mw off`, or the options panel): turn it off on the characters you don't play Enhancement on — each character keeps its own setting.
 - **Minimap icon** with the Maelstrom Weapon spell logo: left-click opens the options, right-click shows or hides the bar for the current character, drag it anywhere around the minimap. Can be hidden (`/mw icon`).
 - Movable through the interface **Edit Mode** if your client has one, otherwise with `/mw move`.
@@ -58,6 +59,7 @@ The stack count is positioned with `/mw count pos above|center|below` and `/mw c
 | `/mw options` | Open the options panel |
 | `/mw move` / `/mw lock` | Unlock / lock the bar (and the stack count) so you can move them |
 | `/mw always` | Always show the bar, on/off |
+| `/mw min <1-5>` | Minimum stacks before the bar appears (1 = from the first stack) |
 | `/mw on` / `/mw off` | Show / hide the bar for this character |
 | `/mw icon` | Minimap icon, on/off |
 | `/mw color R G B` | Color of stacks 1 to 4 (values from 0 to 1) |
