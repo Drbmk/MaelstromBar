@@ -4,7 +4,7 @@
 local MAX_STACKS = 5
 local SQ_W, SQ_H, SQ_GAP = 28, 22, 3
 local BUILD = select(4, GetBuildInfo()) or 0
-local REV = 60 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
+local REV = 61 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
 
 -- Localisation : les textes sont ecrits en anglais (cle) ; frFR les traduit.
 local PREFIX = "|cff00aaffMaelstromBar|r : "
@@ -380,8 +380,10 @@ local function ApplySize()
         sq:ClearAllPoints()
         sq:SetPoint("LEFT", bar, "LEFT", (i - 1) * (w + gap), 0)
     end
-    -- la geometrie de la couche native est figee a sa construction
-    if nativeLayer or nativeHost then NativeChanged() end
+    -- Les cadres de la couche native sont ancrés sur nos carrés (voir
+    -- BuildNativeLayer) : leur géométrie suit la nouvelle taille en direct,
+    -- meme en combat, sans reconstruction de la couche. (Les couleurs et le
+    -- compteur restent figes a la construction : eux seuls la reconstruisent.)
 end
 
 -- Couleur de fond des carres (option /mw color bg, panneau d'options)
@@ -446,14 +448,23 @@ local function BuildNativeLayer()
         local total = MAX_STACKS * w + (MAX_STACKS - 1) * gap
         -- un slot dedie : son frame couvre la zone donnee, une seule barre
         -- (les setters du moteur semblent singuliers par slot), pilotee par
-        -- le moteur avec la semantique minApplications/maxApplications
-        local function MakeSlot(key, lo, hi, c, x1, y1, x2, y2, withCount, level)
+        -- le moteur avec la semantique minApplications/maxApplications.
+        -- anchorTo : cadre d'ancrage (nos carres). La geometrie du slot suit
+        -- ce cadre en direct : /mw size s'applique donc meme en combat, sans
+        -- reconstruire la couche. Sans anchorTo : coordonnees fixes sur l'hote
+        -- (variante diagnostic "ladder" uniquement).
+        local function MakeSlot(key, lo, hi, c, x1, y1, x2, y2, withCount, level, anchorTo)
             local slot = container:AddAuraSlot(key, "HELPFUL", {
                 candidateFilters = { includeSpellIDs = NATIVE_IDS },
                 initializeFrame = function(frame)
                     frame:ClearAllPoints()
-                    frame:SetPoint("TOPLEFT", host, "TOPLEFT", x1, y1)
-                    frame:SetPoint("BOTTOMRIGHT", host, "TOPLEFT", x2, y2)
+                    if anchorTo then
+                        frame:SetPoint("TOPLEFT", anchorTo, "TOPLEFT", 2, -2)
+                        frame:SetPoint("BOTTOMRIGHT", anchorTo, "BOTTOMRIGHT", -2, 2)
+                    else
+                        frame:SetPoint("TOPLEFT", host, "TOPLEFT", x1, y1)
+                        frame:SetPoint("BOTTOMRIGHT", host, "TOPLEFT", x2, y2)
+                    end
                     frame:SetFrameLevel(host:GetFrameLevel() + (level or 1))
                     pcall(frame.SetMouseClickEnabled, frame, false)
                     pcall(frame.EnableMouseMotion, frame, false)
@@ -500,13 +511,13 @@ local function BuildNativeLayer()
             local cn = db.colorNormal or DEFAULTS.colorNormal
             local cf = db.colorFull or DEFAULTS.colorFull
             for i = 1, MAX_STACKS do
-                local x = (i - 1) * (w + gap)
                 -- inset de 2 px comme nos propres remplissages : le contour
                 -- (liseré + fond) du carre reste visible autour du remplissage.
                 -- La barre "plein" est a un niveau de frame superieur : elle
-                -- recouvre le remplissage normal a 5 stacks (couleur maximum)
-                MakeSlot("mwsq" .. i, i - 1, i, cn, x + 2, -2, x + w - 2, -(h - 2), i == 1, 1)
-                MakeSlot("mwfull" .. i, MAX_STACKS - 1, MAX_STACKS, cf, x + 2, -2, x + w - 2, -(h - 2), false, 3)
+                -- recouvre le remplissage normal a 5 stacks (couleur maximum).
+                -- Ancrage sur notre carre i : la taille suit /mw size en direct.
+                MakeSlot("mwsq" .. i, i - 1, i, cn, nil, nil, nil, nil, i == 1, 1, squares[i])
+                MakeSlot("mwfull" .. i, MAX_STACKS - 1, MAX_STACKS, cf, nil, nil, nil, nil, false, 3, squares[i])
             end
         end
         nativeHost, nativeLayer = host, { host = host, fills = fills, count = nativeCount }
@@ -522,8 +533,9 @@ local function BuildNativeLayer()
     end
 end
 
--- A appeler quand les couleurs, le compteur ou la taille changent :
--- reconstruit la couche native hors combat, sinon juste apres le combat.
+-- A appeler quand les couleurs ou le compteur changent : la taille n'y est
+-- plus (les cadres natifs sont ancrés sur nos carrés, géométrie vivante).
+-- Reconstruit la couche native hors combat, sinon juste apres le combat.
 NativeChanged = function()
     if nativeUnavailable then return end
     if InCombatLockdown() then nativeDirty = true; return end
@@ -1568,9 +1580,16 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
             nativeUnavailable, rebuild = nil, true
         end
         if rebuild then
-            if nativeHost then nativeHost:Hide() end
-            nativeHost, nativeLayer = nil, nil
-            BuildNativeLayer()
+            if InCombatLockdown() then
+                -- en combat la couche ne peut pas etre reconstruite : garder
+                -- l'existante et differer la reconstruction a la fin du combat
+                -- (avant, l'affichage en combat etait perdu sans retour).
+                nativeDirty = true
+            else
+                if nativeHost then nativeHost:Hide() end
+                nativeHost, nativeLayer = nil, nil
+                BuildNativeLayer()
+            end
         end
         if nativeLayer then
             print(PREFIX .. "couche native : construite (variante " .. nativeVariant .. ")")
