@@ -23,6 +23,7 @@ Default look: blue squares for 1 to 4 stacks, light cyan at 5 stacks, and a brig
 - Fully resizable: **square width, height and spacing** (options panel or `/mw size`), on top of the global **scale**.
 - Configurable **background color**, and an optional **stack count** displayed above the bar — its position is adjustable: above, centered or below (`/mw count pos`), fine-tuned with an offset, or simply **dragged with the mouse in Edit Mode**.
 - **Glow** on your Lightning Bolt action-bar button at 5 stacks (option; macros with `#showtooltip`, `/cast`, `/use` or `/castsequence` are supported). It works in combat too, driven by the game engine.
+- **Pulse the bar at 5 stacks** (`/mw pulse`, or the options panel): the squares themselves breathe gently when you reach 5 stacks — the bar pulses on its own, with no overlay added on top of it — so you know you are ready to strike even with your eyes in the middle of the screen. Works in combat too, driven by the game engine.
 - Options panel in the AddOns menu: colors, size, scale, glow, test.
 - Works in every client language (the buff is detected by spell ID 408505, with a localized-name fallback).
 
@@ -31,6 +32,7 @@ Default look: blue squares for 1 to 4 stacks, light cyan at 5 stacks, and a brig
 On recent clients, addons can no longer read the player's buffs during combat ("secret values"). MaelstromBar does not fight this: it asks the **game engine itself** to display the stacks, using the same mechanism the client uses for its own aura UI.
 
 - In combat, the squares, the stack count and the action-bar glow at 5 stacks are driven directly by the engine. Nothing to configure — the Cooldown Manager is not needed, and the addon never touches the game's settings.
+- The optional 5-stack **pulse** works in combat too: on clients that hide auras in combat, the engine lights the squares up golden at 5 stacks (the pulse is then steady rather than breathing).
 - Out of combat, the addon reads the auras directly, as it always has, and the display is identical.
 - The combat display is prepared out of combat (that is when the client allows it to be created): if the addon was loaded during a fight, it is ready as soon as that fight ends.
 
@@ -71,6 +73,7 @@ The stack count is positioned with `/mw count pos above|center|below` and `/mw c
 | `/mw size width height [spacing]` | Square size in pixels (10-80 x 6-60, spacing 0-30) |
 | `/mw scale 0.5-3` | Bar scale |
 | `/mw glow` | Action-bar glow on/off |
+| `/mw pulse` | Pulse the bar at 5 stacks, on/off |
 | `/mw glowspell name or ID` | Spell to highlight (empty = Lightning Bolt) |
 | `/mw glowframe FrameName` | Add or remove a frame to highlight; no argument: list; `clear`: remove all |
 | `/mw glowscan` | List the buttons the addon can currently highlight (diagnostic) |
