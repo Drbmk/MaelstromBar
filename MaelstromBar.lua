@@ -1,10 +1,10 @@
 -- MaelstromBar by Petitcorps : Maelstrom Weapon stack bar (Retail style), standalone.
--- Commands: /mw options | move | lock | always | min <n> | on | off | icon | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <name> | setup | log | testerror | debug
+-- Commands: /mw options | move | lock | always | min <n> | on | off | icon | count | color | glow | pulse | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <name> | setup | log | testerror | debug
 
 local MAX_STACKS = 5
 local SQ_W, SQ_H, SQ_GAP = 28, 22, 3
 local BUILD = select(4, GetBuildInfo()) or 0
-local REV = 61 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
+local REV = 63 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
 
 -- Localisation : les textes sont ecrits en anglais (cle) ; frFR les traduit.
 local PREFIX = "|cff00aaffMaelstromBar|r : "
@@ -20,6 +20,8 @@ if GetLocale() == "frFR" then
         ["Stacks 1 to 4"] = "Stacks 1 à 4",
         ["5 stacks (maximum)"] = "5 stacks (maximum)",
         ["Spell glow"] = "Halo sur le sort",
+        ["Pulse the bar at 5 stacks (/mw pulse)"] = "Pulsation de la barre à 5 stacks (/mw pulse)",
+        ["pulse "] = "pulsation ",
         ["Default colors"] = "Couleurs par défaut",
         ["Action-bar glow (/mw glow)"] = "Halo sur la barre d'action (/mw glow)",
         ["Glow on the spell at 5 stacks"] = "Halo lumineux sur le sort à 5 stacks",
@@ -99,6 +101,7 @@ local DEFAULTS = {
     colorBg = { 0.08, 0.1, 0.15 },      -- fond des carres
     showCount = false,                   -- compteur de stacks sur la barre
     glow = true,                       -- halo sur le sort a 5 stacks
+    barPulse = false,                  -- pulsation de la barre elle-meme a 5 stacks
     colorGlow = { 1, 0.85, 0.2 },
     glowSpell = nil,                   -- nom ou ID ; nil = Eclair
     minimapIcon = true,                -- bouton autour de la minicarte
@@ -336,6 +339,41 @@ overlay.label = overlay:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 overlay.label:SetPoint("BOTTOM", overlay, "TOP", 0, 2)
 overlay.label:SetText(T("MaelstromBar - drag to move"))
 
+-- Pulsation de la barre (option /mw pulse) : anneau lumineux autour de chaque
+-- carre — meme texture et meme mecanisme que le halo des boutons (blend ADD,
+-- StatusBar 4..5 alimentee par SetValue(stacks) : le remplissage n'apparait
+-- qu'a 5 stacks, sans comparaison cote addon, valeur secrete acceptee).
+-- L'animation d'alpha joue sur la frame mere : les anneaux suivent (alphas
+-- multiplies) et restent invisibles tant qu'ils sont vides. En combat sur les
+-- clients Forever, des slots natifs ancrés sur les memes frames d'anneau
+-- tiennent lieu de pulsation (voir BuildNativeLayer).
+local pulse = CreateFrame("Frame", nil, bar)
+pulse:SetAllPoints(bar) -- conteneur : porte l'animation, suit /mw size
+pulse:SetFrameLevel(bar:GetFrameLevel() + 6)
+pulse.rings = {}
+for i = 1, MAX_STACKS do
+    local ringHost = CreateFrame("Frame", nil, pulse)
+    ringHost:SetPoint("CENTER", squares[i], "CENTER", 0, 0)
+    ringHost:SetSize(SQ_W * 2.1, SQ_H * 2.1) -- recadre par ApplySize
+    local r = CreateFrame("StatusBar", nil, ringHost)
+    r:SetAllPoints(ringHost)
+    r:SetStatusBarTexture("Interface\\Buttons\\UI-ActionButton-Border")
+    local rt = r:GetStatusBarTexture()
+    if rt and rt.SetBlendMode then rt:SetBlendMode("ADD") end
+    r:SetMinMaxValues(MAX_STACKS - 1, MAX_STACKS)
+    r:SetValue(MAX_STACKS - 1)
+    r.host = ringHost
+    pulse.rings[i] = r
+end
+pulse.ag = pulse:CreateAnimationGroup()
+pulse.ag:SetLooping("BOUNCE")
+local pa = pulse.ag:CreateAnimation("Alpha")
+if pa.SetFromAlpha then
+    pa:SetFromAlpha(1); pa:SetToAlpha(0.35)
+end
+pa:SetDuration(0.5)
+pulse:Hide()
+
 -- Compteur de stacks (option /mw count) : au-dessus (defaut), au centre ou
 -- en dessous de la barre ; position et decalage reglables (/mw count pos,
 -- /mw count offset). La meme ancre sert au compteur natif (combat).
@@ -379,11 +417,12 @@ local function ApplySize()
         sq:SetSize(w, h)
         sq:ClearAllPoints()
         sq:SetPoint("LEFT", bar, "LEFT", (i - 1) * (w + gap), 0)
+        pulse.rings[i].host:SetSize(w * 2.1, h * 2.1) -- anneaux de pulsation
     end
-    -- Les cadres de la couche native sont ancrés sur nos carrés (voir
-    -- BuildNativeLayer) : leur géométrie suit la nouvelle taille en direct,
-    -- meme en combat, sans reconstruction de la couche. (Les couleurs et le
-    -- compteur restent figes a la construction : eux seuls la reconstruisent.)
+    -- Les cadres de la couche native sont ancrés sur nos carrés et nos
+    -- frames d'anneau : leur géométrie suit la nouvelle taille en direct,
+    -- meme en combat, sans reconstruction. (Les couleurs et le compteur
+    -- restent figés a la construction : eux seuls la reconstruisent.)
 end
 
 -- Couleur de fond des carres (option /mw color bg, panneau d'options)
@@ -519,6 +558,35 @@ local function BuildNativeLayer()
                 MakeSlot("mwsq" .. i, i - 1, i, cn, nil, nil, nil, nil, i == 1, 1, squares[i])
                 MakeSlot("mwfull" .. i, MAX_STACKS - 1, MAX_STACKS, cf, nil, nil, nil, nil, false, 3, squares[i])
             end
+            -- Pulsation de la barre (/mw pulse) : anneau natif autour de
+            -- chaque carre (meme texture que le halo des boutons), rempli par
+            -- le moteur a 5 stacks (min=max, comme l'indicateur "pret" de
+            -- l'UI du jeu). Ancrés sur nos frames d'anneau : leur taille suit
+            -- /mw size en direct. Statiques en combat — le moteur n'y pilote
+            -- pas d'animation, l'indicateur "pret" du jeu n'en a pas non plus.
+            if db.barPulse then
+                local cg = db.colorGlow or DEFAULTS.colorGlow
+                for i = 1, MAX_STACKS do
+                    local slot = container:AddAuraSlot("mwpulse" .. i, "HELPFUL", {
+                        candidateFilters = { includeSpellIDs = NATIVE_IDS },
+                        initializeFrame = function(frame)
+                            frame:ClearAllPoints()
+                            frame:SetAllPoints(pulse.rings[i].host)
+                            frame:SetFrameLevel(host:GetFrameLevel() + 4) -- au-dessus des remplissages
+                            pcall(frame.SetMouseClickEnabled, frame, false)
+                            pcall(frame.EnableMouseMotion, frame, false)
+                            local s = CreateFrame("StatusBar", nil, frame)
+                            s:SetAllPoints(frame)
+                            s:SetStatusBarTexture("Interface\\Buttons\\UI-ActionButton-Border")
+                            local t = s:GetStatusBarTexture()
+                            if t and t.SetBlendMode then t:SetBlendMode("ADD") end
+                            s:SetStatusBarColor(cg[1], cg[2], cg[3], 1)
+                            frame:SetApplicationBar(s, { minApplications = MAX_STACKS, maxApplications = MAX_STACKS })
+                        end,
+                    })
+                    if not slot then error("pulse slot unavailable") end
+                end
+            end
         end
         nativeHost, nativeLayer = host, { host = host, fills = fills, count = nativeCount }
     end)
@@ -533,9 +601,9 @@ local function BuildNativeLayer()
     end
 end
 
--- A appeler quand les couleurs ou le compteur changent : la taille n'y est
--- plus (les cadres natifs sont ancrés sur nos carrés, géométrie vivante).
--- Reconstruit la couche native hors combat, sinon juste apres le combat.
+-- A appeler quand les couleurs, le compteur ou la pulsation changent : la
+-- taille n'y est plus (les cadres natifs sont ancrés sur nos carrés, géométrie
+-- vivante). Reconstruit la couche native hors combat, sinon juste apres le combat.
 NativeChanged = function()
     if nativeUnavailable then return end
     if InCombatLockdown() then nativeDirty = true; return end
@@ -997,6 +1065,8 @@ function Update()
     if nativeActive then
         -- le moteur natif remplit les barres du slot : cachons les notres
         nativeHost:SetAlpha(1)
+        pulse:Hide()
+        pulse.ag:Stop()
         for i = 1, MAX_STACKS do
             squares[i].fill:Hide()
             squares[i].fullFill:Hide()
@@ -1012,6 +1082,22 @@ function Update()
             sq.fullFill:SetStatusBarColor(f[1], f[2], f[3], 1)
             sq.fill:SetValue(stacks)
             sq.fullFill:SetValue(stacks)
+        end
+        -- Pulsation de la barre : anneaux 4..5 (valeur secrete acceptee),
+        -- couleur du halo, temoin plein en mode edition comme le compteur
+        if db.barPulse then
+            local cg = db.colorGlow or DEFAULTS.colorGlow
+            local v = unlocked and MAX_STACKS or stacks
+            pulse:Show()
+            for i = 1, MAX_STACKS do
+                local r = pulse.rings[i]
+                r:SetStatusBarColor(cg[1], cg[2], cg[3], 1)
+                r:SetValue(v)
+            end
+            if not pulse.ag:IsPlaying() then pulse.ag:Play() end
+        else
+            pulse:Hide()
+            pulse.ag:Stop()
         end
     end
 end
@@ -1138,6 +1224,7 @@ local function BuildOptions()
                 glowDirty = true
                 if key == "colorBg" then ApplyBgColor() end
                 if key == "colorNormal" or key == "colorFull" then NativeChanged() end
+                if key == "colorGlow" and db.barPulse then NativeChanged() end -- voile natif de la pulsation
                 paint(); Update()
             end
             local function cancel()
@@ -1145,6 +1232,7 @@ local function BuildOptions()
                 glowDirty = true
                 if key == "colorBg" then ApplyBgColor() end
                 if key == "colorNormal" or key == "colorFull" then NativeChanged() end
+                if key == "colorGlow" and db.barPulse then NativeChanged() end -- voile natif de la pulsation
                 paint(); Update()
             end
             if ColorPickerFrame.SetupColorPickerAndShow then
@@ -1227,6 +1315,8 @@ local function BuildOptions()
     Label(T("Action-bar glow (/mw glow)"), "GameFontNormal"); y = y - 26
     Check(T("Glow on the spell at 5 stacks"),
         function() return db.glow end, function(v) db.glow = v; glowDirty = true; Update() end)
+    Check(T("Pulse the bar at 5 stacks (/mw pulse)"),
+        function() return db.barPulse end, function(v) db.barPulse = v; NativeChanged(); Update() end)
     Label(T("Spell to highlight (name or ID), empty = Lightning Bolt (/mw glowspell)"), "GameFontHighlight", 20, y); y = y - 24
     local gb = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
     gb:SetSize(220, 22)
@@ -1693,6 +1783,12 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
         glowDirty = true
         Update()
         print(PREFIX .. T("glow ") .. (db.glow and T("on") or T("off")))
+    elseif cmd == "pulse" or cmd == "pulsation" then
+        -- /mw pulse : pulsation de la barre elle-meme a 5 stacks
+        db.barPulse = not db.barPulse
+        NativeChanged()
+        Update()
+        print(PREFIX .. T("pulse ") .. (db.barPulse and T("on") or T("off")))
     elseif cmd == "glowspell" then
         db.glowSpell = (arg ~= "") and arg or nil
         BuildGlowTargets(); glowDirty = true
@@ -1847,6 +1943,6 @@ SlashCmdList["MAELSTROMBAR"] = function(msg)
         Update()
     else
         print(PREFIX .. "v" .. (AddonVersion() or "?") .. " rev" .. REV
-            .. " : /mw options | move | lock | always | min <n> | on | off | icon | count | color | glow | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <buff name> | setup | log | testerror | debug")
+            .. " : /mw options | move | lock | always | min <n> | on | off | icon | count | color | glow | pulse | glowspell | glowframe | glowscan | reset | scale <n> | size <w> <h> [gap] | test <0-5> | aura <buff name> | setup | log | testerror | debug")
     end
 end
