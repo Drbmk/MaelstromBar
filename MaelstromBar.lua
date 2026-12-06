@@ -4,7 +4,7 @@
 local MAX_STACKS = 5
 local SQ_W, SQ_H, SQ_GAP = 28, 22, 3
 local BUILD = select(4, GetBuildInfo()) or 0
-local REV = 63 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
+local REV = 64 -- revision du code, affichee par /mw (la version TOC ne bouge qu'a la publication)
 
 -- Localisation : les textes sont ecrits en anglais (cle) ; frFR les traduit.
 local PREFIX = "|cff00aaffMaelstromBar|r : "
@@ -339,40 +339,38 @@ overlay.label = overlay:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 overlay.label:SetPoint("BOTTOM", overlay, "TOP", 0, 2)
 overlay.label:SetText(T("MaelstromBar - drag to move"))
 
--- Pulsation de la barre (option /mw pulse) : anneau lumineux autour de chaque
--- carre — meme texture et meme mecanisme que le halo des boutons (blend ADD,
--- StatusBar 4..5 alimentee par SetValue(stacks) : le remplissage n'apparait
--- qu'a 5 stacks, sans comparaison cote addon, valeur secrete acceptee).
--- L'animation d'alpha joue sur la frame mere : les anneaux suivent (alphas
--- multiplies) et restent invisibles tant qu'ils sont vides. En combat sur les
--- clients Forever, des slots natifs ancrés sur les memes frames d'anneau
--- tiennent lieu de pulsation (voir BuildNativeLayer).
-local pulse = CreateFrame("Frame", nil, bar)
-pulse:SetAllPoints(bar) -- conteneur : porte l'animation, suit /mw size
-pulse:SetFrameLevel(bar:GetFrameLevel() + 6)
-pulse.rings = {}
-for i = 1, MAX_STACKS do
-    local ringHost = CreateFrame("Frame", nil, pulse)
-    ringHost:SetPoint("CENTER", squares[i], "CENTER", 0, 0)
-    ringHost:SetSize(SQ_W * 2.1, SQ_H * 2.1) -- recadre par ApplySize
-    local r = CreateFrame("StatusBar", nil, ringHost)
-    r:SetAllPoints(ringHost)
-    r:SetStatusBarTexture("Interface\\Buttons\\UI-ActionButton-Border")
-    local rt = r:GetStatusBarTexture()
-    if rt and rt.SetBlendMode then rt:SetBlendMode("ADD") end
-    r:SetMinMaxValues(MAX_STACKS - 1, MAX_STACKS)
-    r:SetValue(MAX_STACKS - 1)
-    r.host = ringHost
-    pulse.rings[i] = r
+-- Pulsation de la barre (option /mw pulse) : a 5 stacks, les remplissages des
+-- carres respirent (alpha en va-et-vient) — pas de calque ajoute, la barre
+-- elle-meme glowe. Hors combat le nombre de stacks est lisible : la
+-- comparaison decide de jouer l'animation. En combat sur les clients Forever
+-- (valeur secrete, remplissages caches), des eclats natifs dore's tiennent
+-- lieu de pulsation (voir BuildNativeLayer).
+local pulseAnims = {}
+do
+    local function Breathe(sb)
+        local ag = sb:CreateAnimationGroup()
+        ag:SetLooping("BOUNCE")
+        local a = ag:CreateAnimation("Alpha")
+        if a.SetFromAlpha then
+            a:SetFromAlpha(1); a:SetToAlpha(0.45)
+        end
+        a:SetDuration(0.6)
+        pulseAnims[#pulseAnims + 1] = ag
+    end
+    for i = 1, MAX_STACKS do
+        Breathe(squares[i].fill)
+        Breathe(squares[i].fullFill)
+    end
 end
-pulse.ag = pulse:CreateAnimationGroup()
-pulse.ag:SetLooping("BOUNCE")
-local pa = pulse.ag:CreateAnimation("Alpha")
-if pa.SetFromAlpha then
-    pa:SetFromAlpha(1); pa:SetToAlpha(0.35)
+local function PulsePlay(playing)
+    for _, ag in ipairs(pulseAnims) do
+        if playing then
+            if not ag:IsPlaying() then ag:Play() end
+        else
+            ag:Stop()
+        end
+    end
 end
-pa:SetDuration(0.5)
-pulse:Hide()
 
 -- Compteur de stacks (option /mw count) : au-dessus (defaut), au centre ou
 -- en dessous de la barre ; position et decalage reglables (/mw count pos,
@@ -417,12 +415,11 @@ local function ApplySize()
         sq:SetSize(w, h)
         sq:ClearAllPoints()
         sq:SetPoint("LEFT", bar, "LEFT", (i - 1) * (w + gap), 0)
-        pulse.rings[i].host:SetSize(w * 2.1, h * 2.1) -- anneaux de pulsation
     end
-    -- Les cadres de la couche native sont ancrés sur nos carrés et nos
-    -- frames d'anneau : leur géométrie suit la nouvelle taille en direct,
-    -- meme en combat, sans reconstruction. (Les couleurs et le compteur
-    -- restent figés a la construction : eux seuls la reconstruisent.)
+    -- Les cadres de la couche native sont ancrés sur nos carrés : leur
+    -- géométrie suit la nouvelle taille en direct, meme en combat, sans
+    -- reconstruction. (Les couleurs et le compteur restent figés a la
+    -- construction : eux seuls la reconstruisent.)
 end
 
 -- Couleur de fond des carres (option /mw color bg, panneau d'options)
@@ -492,7 +489,9 @@ local function BuildNativeLayer()
         -- ce cadre en direct : /mw size s'applique donc meme en combat, sans
         -- reconstruire la couche. Sans anchorTo : coordonnees fixes sur l'hote
         -- (variante diagnostic "ladder" uniquement).
-        local function MakeSlot(key, lo, hi, c, x1, y1, x2, y2, withCount, level, anchorTo)
+        -- animate : respiration de la barre du slot, tentee a l'init (pcall) —
+        -- statique si le moteur refuse qu'on y touche apres l'initialisation.
+        local function MakeSlot(key, lo, hi, c, x1, y1, x2, y2, withCount, level, anchorTo, animate)
             local slot = container:AddAuraSlot(key, "HELPFUL", {
                 candidateFilters = { includeSpellIDs = NATIVE_IDS },
                 initializeFrame = function(frame)
@@ -513,6 +512,16 @@ local function BuildNativeLayer()
                     s:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
                     s:SetStatusBarColor(c[1], c[2], c[3], 1)
                     frame:SetApplicationBar(s, { minApplications = lo, maxApplications = hi })
+                    if animate then
+                        local ag = s:CreateAnimationGroup()
+                        ag:SetLooping("BOUNCE")
+                        local a = ag:CreateAnimation("Alpha")
+                        if a.SetFromAlpha then
+                            a:SetFromAlpha(1); a:SetToAlpha(0.45)
+                        end
+                        a:SetDuration(0.6)
+                        pcall(ag.Play, ag)
+                    end
                     fills[#fills + 1] = { bar = s, label = key .. " (min=" .. lo .. ", max=" .. hi .. ")" }
                     if withCount and db.showCount then
                         -- compteur natif : le moteur ecrit le nombre lui-meme,
@@ -558,33 +567,17 @@ local function BuildNativeLayer()
                 MakeSlot("mwsq" .. i, i - 1, i, cn, nil, nil, nil, nil, i == 1, 1, squares[i])
                 MakeSlot("mwfull" .. i, MAX_STACKS - 1, MAX_STACKS, cf, nil, nil, nil, nil, false, 3, squares[i])
             end
-            -- Pulsation de la barre (/mw pulse) : anneau natif autour de
-            -- chaque carre (meme texture que le halo des boutons), rempli par
-            -- le moteur a 5 stacks (min=max, comme l'indicateur "pret" de
-            -- l'UI du jeu). Ancrés sur nos frames d'anneau : leur taille suit
-            -- /mw size en direct. Statiques en combat — le moteur n'y pilote
-            -- pas d'animation, l'indicateur "pret" du jeu n'en a pas non plus.
+            -- Pulsation de la barre (/mw pulse) : eclat dore a l'interieur de
+            -- chaque carre, rempli par le moteur a 5 stacks (min=max, comme
+            -- l'indicateur "pret" de l'UI du jeu), meme geometrie que nos
+            -- remplissages (ancres sur les carres, insets de 2 px — la taille
+            -- suit /mw size en direct). La respiration est tentee a l'init
+            -- (pcall) : statique si le moteur la refuse.
             if db.barPulse then
                 local cg = db.colorGlow or DEFAULTS.colorGlow
                 for i = 1, MAX_STACKS do
-                    local slot = container:AddAuraSlot("mwpulse" .. i, "HELPFUL", {
-                        candidateFilters = { includeSpellIDs = NATIVE_IDS },
-                        initializeFrame = function(frame)
-                            frame:ClearAllPoints()
-                            frame:SetAllPoints(pulse.rings[i].host)
-                            frame:SetFrameLevel(host:GetFrameLevel() + 4) -- au-dessus des remplissages
-                            pcall(frame.SetMouseClickEnabled, frame, false)
-                            pcall(frame.EnableMouseMotion, frame, false)
-                            local s = CreateFrame("StatusBar", nil, frame)
-                            s:SetAllPoints(frame)
-                            s:SetStatusBarTexture("Interface\\Buttons\\UI-ActionButton-Border")
-                            local t = s:GetStatusBarTexture()
-                            if t and t.SetBlendMode then t:SetBlendMode("ADD") end
-                            s:SetStatusBarColor(cg[1], cg[2], cg[3], 1)
-                            frame:SetApplicationBar(s, { minApplications = MAX_STACKS, maxApplications = MAX_STACKS })
-                        end,
-                    })
-                    if not slot then error("pulse slot unavailable") end
+                    MakeSlot("mwflash" .. i, MAX_STACKS, MAX_STACKS, cg,
+                        nil, nil, nil, nil, false, 4, squares[i], true)
                 end
             end
         end
@@ -1065,8 +1058,7 @@ function Update()
     if nativeActive then
         -- le moteur natif remplit les barres du slot : cachons les notres
         nativeHost:SetAlpha(1)
-        pulse:Hide()
-        pulse.ag:Stop()
+        PulsePlay(false) -- les eclats natifs prennent le relais
         for i = 1, MAX_STACKS do
             squares[i].fill:Hide()
             squares[i].fullFill:Hide()
@@ -1083,22 +1075,11 @@ function Update()
             sq.fill:SetValue(stacks)
             sq.fullFill:SetValue(stacks)
         end
-        -- Pulsation de la barre : anneaux 4..5 (valeur secrete acceptee),
-        -- couleur du halo, temoin plein en mode edition comme le compteur
-        if db.barPulse then
-            local cg = db.colorGlow or DEFAULTS.colorGlow
-            local v = unlocked and MAX_STACKS or stacks
-            pulse:Show()
-            for i = 1, MAX_STACKS do
-                local r = pulse.rings[i]
-                r:SetStatusBarColor(cg[1], cg[2], cg[3], 1)
-                r:SetValue(v)
-            end
-            if not pulse.ag:IsPlaying() then pulse.ag:Play() end
-        else
-            pulse:Hide()
-            pulse.ag:Stop()
-        end
+        -- Pulsation de la barre : les remplissages respirent a 5 stacks
+        -- (temoin en mode edition). Hors combat la valeur est toujours
+        -- comparable ; une valeur secrete n'y lance jamais l'animation.
+        PulsePlay(db.barPulse and (unlocked
+            or (type(stacks) == "number" and stacks >= MAX_STACKS)) or false)
     end
 end
 
